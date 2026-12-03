@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 'bun:test';
-import { createServer } from 'node:http';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test, type Mock } from 'bun:test';
+import { createServer, type RequestListener } from 'node:http';
 import { EventEmitter, once } from 'node:events';
+import { Router } from 'express';
 import { Server, type ServerOptions } from 'socket.io';
 import { io as connectSocket } from 'socket.io-client';
 import logger from 'shared/utils/logger';
@@ -72,11 +73,11 @@ afterEach(async () => {
   }
 });
 
-async function startServer(options: Partial<ServerOptions> = {}) {
-  const httpServer = createServer((_req, res) => {
+async function startServer(options: Partial<ServerOptions> = {}, app?: RequestListener) {
+  const httpServer = createServer(app ?? ((_req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ status: 'ok' }));
-  });
+  }));
   const io = createSocketServer(httpServer, options);
   httpServers.push(httpServer);
   servers.push(io);
@@ -235,14 +236,34 @@ describe('Socket.IO server', () => {
     expect(second.io.sockets.sockets.has(firstClient.id)).toBe(false);
   });
 
-  test('applies CORS options provided by the caller to polling handshakes', async () => {
-    const { url } = await startServer({ cors: { origin, credentials: true } });
+  test('uses the configured frontend origin for REST preflight and Socket.IO polling', async () => {
+    const configuredOrigin = 'https://cloudterm.example';
+    env.FRONTEND_ORIGIN = configuredOrigin;
+    // Exercise the Express middleware without starting the lab router's Redis clients.
+    mock.module('../src/routes/v1', () => ({ v1Routes: Router() }));
+    const { default: app } = await import('../src/app');
+    const { url } = await startServer({}, app);
+
+    for (const requestOrigin of [configuredOrigin, 'https://other.example']) {
+      const preflight = await fetch(`${url}/api/v1/labs/active`, {
+        method: 'OPTIONS',
+        headers: { Origin: requestOrigin, 'Access-Control-Request-Method': 'GET' },
+      });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe(
+        requestOrigin === configuredOrigin ? configuredOrigin : null,
+      );
+      if (requestOrigin === configuredOrigin) {
+        expect(preflight.headers.get('Access-Control-Allow-Credentials')).toBe('true');
+      }
+    }
+
     const response = await fetch(`${url}/socket.io/?EIO=4&transport=polling`, {
-      headers: { Origin: origin },
+      headers: { Origin: configuredOrigin },
     });
 
     expect(response.status).toBe(200);
-    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(origin);
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(configuredOrigin);
     expect(response.headers.get('Access-Control-Allow-Credentials')).toBe('true');
     expect(await response.text()).toMatch(/^0\{/);
   });

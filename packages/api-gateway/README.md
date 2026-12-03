@@ -51,10 +51,11 @@ remain authoritative.
 
 ## Terminal Socket.IO authorization
 
-The gateway's Socket.IO endpoint accepts browser connections only from
-`FRONTEND_ORIGIN` (an exact frontend origin). If unset, it uses the origin of
-`GITHUB_SUCCESS_REDIRECT_URL`, or `http://localhost:3000` in development.
-Production requires a configured HTTPS origin. The browser connects using
+The gateway allows credentialed REST and Socket.IO CORS for `FRONTEND_ORIGIN`
+(an exact frontend origin). The WebSocket handshake also checks this origin.
+If unset, the gateway uses the origin of `GITHUB_SUCCESS_REDIRECT_URL`, or
+`http://localhost:3000` in development. Production requires a configured HTTPS
+origin. The browser connects to Socket.IO using
 `withCredentials: true` and `auth: { labId }`; JWTs stay in HttpOnly cookies.
 Use a Socket.IO-aware reverse proxy or the gateway URL for this connection.
 

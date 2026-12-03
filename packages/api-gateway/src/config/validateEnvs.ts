@@ -74,3 +74,17 @@ if (!res.success) {
 logger.info('ENV vars valid in API-GATEWAY.');
 
 export const env = res.data;
+
+export function getFrontendOrigin(): string {
+  const configuredOrigin =
+    env.FRONTEND_ORIGIN ??
+    env.GITHUB_SUCCESS_REDIRECT_URL ??
+    (env.NODE_ENV === 'dev' ? 'http://localhost:3000' : undefined);
+  if (!configuredOrigin) throw new Error('FRONTEND_ORIGIN is required in production.');
+
+  const origin = new URL(configuredOrigin);
+  if (origin.username || origin.password || (env.NODE_ENV === 'prod' && origin.protocol !== 'https:')) {
+    throw new Error('Invalid FRONTEND_ORIGIN.');
+  }
+  return origin.origin;
+}
