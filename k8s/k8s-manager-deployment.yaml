@@ -2,6 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: k8s-manager-deployment
+  namespace: cloudterm
   labels:
     app: k8s-manager
 spec:
@@ -17,14 +18,20 @@ spec:
       serviceAccountName: cloudterm-worker
       containers:
         - name: k8s-manager-container
-          image: k8s-manager:0.6
+          image: REGION-docker.pkg.dev/PROJECTID/PROJECTNAME/CONTAINERID
           env:
-            - name: DB_URL
-              value: postgres://postgres:pass123@cloudterm-db:5432/mydb
-            - name: REDIS_HOST
-              value: redis-stack-container
             - name: REDIS_PORT
               value: '6379'
+            - name: DB_URL
+              valueFrom:
+                secretKeyRef:
+                  name: cloudterm-secrets
+                  key: DB_URL
+            - name: REDIS_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: cloudterm-secrets
+                  key: REDIS_HOST
             - name: SHARED_KEY
               valueFrom:
                 secretKeyRef:

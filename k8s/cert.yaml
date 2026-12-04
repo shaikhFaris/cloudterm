@@ -1,0 +1,7 @@
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: cloudterm-ingress-cert
+spec:
+  domains:
+    - subdomain.domain.xyz

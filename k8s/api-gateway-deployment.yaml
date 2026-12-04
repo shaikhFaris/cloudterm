@@ -1,7 +1,8 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: api-gateway
+  name: api-gateway-deployment
+  namespace: cloudterm-api-gateway
   labels:
     app: api-gateway
 spec:
@@ -16,15 +17,21 @@ spec:
     spec:
       containers:
         - name: api-gateway-container
-          image: cloudterm-api-gateway
+          image:  REGION-docker.pkg.dev/PROJECTID/PROJECTNAME/CONTAINERID
           imagePullPolicy: IfNotPresent
           envFrom:
             - secretRef:
-                name: api-gateway-secrets
+                name: cloudterm-api-gateway-secrets
           env:
-            - name: REDIS_HOST
-              value: redis-stack-container
             - name: REDIS_PORT
               value: '6379'
             - name: DB_URL
-              value: postgres://postgres:pass123@cloudterm-db:5432/mydb
+              valueFrom:
+                secretKeyRef:
+                  name: cloudterm-api-gateway-secrets
+                  key: DB_URL
+            - name: REDIS_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: cloudterm-api-gateway-secrets
+                  key: REDIS_HOST

@@ -4,11 +4,12 @@ import cors from 'cors';
 import CookieParser from 'cookie-parser';
 import { handleGlobalError } from 'shared/middlewares/global-error';
 import { handle404 } from 'shared/middlewares/not-found-handler';
+import { getFrontendOrigin } from './config/validateEnvs';
 import { v1Routes } from './routes/v1';
 
 const app: Express = express();
 
-app.use(cors());
+app.use(cors({ origin: [getFrontendOrigin()], credentials: true }));
 app.use(express.json());
 // OAuth callback query strings contain authorization codes and state.
 morgan.token('safe-path', (req) => (req.url ?? '').split('?')[0] ?? '/');
