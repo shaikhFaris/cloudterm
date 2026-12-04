@@ -236,13 +236,17 @@ describe('Socket.IO server', () => {
     expect(second.io.sockets.sockets.has(firstClient.id)).toBe(false);
   });
 
-  test('uses the configured frontend origin for REST preflight and Socket.IO polling', async () => {
+  test('serves health checks and applies the frontend origin to REST and Socket.IO', async () => {
     const configuredOrigin = 'https://cloudterm.example';
     env.FRONTEND_ORIGIN = configuredOrigin;
     // Exercise the Express middleware without starting the lab router's Redis clients.
     mock.module('../src/routes/v1', () => ({ v1Routes: Router() }));
     const { default: app } = await import('../src/app');
     const { url } = await startServer({}, app);
+
+    const health = await fetch(`${url}/healthz`);
+    expect(health.status).toBe(200);
+    expect(await health.json()).toEqual({ service: 'api-gateway', status: 'ok' });
 
     for (const requestOrigin of [configuredOrigin, 'https://other.example']) {
       const preflight = await fetch(`${url}/api/v1/labs/active`, {
