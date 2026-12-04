@@ -1,0 +1,32 @@
+apiVersion: networking.gke.io/v1beta1
+kind: FrontendConfig
+metadata:
+ name: ingress-fe-config
+spec:
+ redirectToHttps:
+   enabled: true
+   responseCodeName: PERMANENT_REDIRECT
+---
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cloudterm-ingress
+  namespace: cloudterm-api-gateway
+  annotations:
+    kubernetes.io/ingress.class: "gce"
+    kubernetes.io/ingress.global-static-ip-name: "cloudterm-ingress-ip"
+    networking.gke.io/managed-certificates: "cloudterm-ingress-cert"
+    networking.gke.io/v1beta1.FrontendConfig: "ingress-fe-config"
+spec:
+  rules:
+    - host: subdomain.domain.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway-service
+                port:
+                  number: 3500

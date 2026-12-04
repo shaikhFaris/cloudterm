@@ -2,6 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: api-gateway-deployment
+  namespace: cloudterm-api-gateway
   labels:
     app: api-gateway
 spec:
@@ -16,7 +17,7 @@ spec:
     spec:
       containers:
         - name: api-gateway-container
-          image: cloudterm-api-gateway
+          image:  REGION-docker.pkg.dev/PROJECTID/PROJECTNAME/CONTAINERID
           imagePullPolicy: IfNotPresent
           envFrom:
             - secretRef:
