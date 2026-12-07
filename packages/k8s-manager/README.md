@@ -40,6 +40,12 @@ account's namespace and defaults to `cloudterm`.
 When upgrading a deployment that creates labs in `cloudterm`, let those sessions
 finish before switching the manager to `cloudterm-labs`.
 
+The BullMQ worker provisions up to two labs concurrently per manager replica.
+A separate loop counts Ready lab pods every five seconds and saves the last
+successful observation to PostgreSQL. The gateway serves this snapshot for
+display. Apply the shared database migrations before rolling out the manager and
+gateway.
+
 ## Cleanup and reconciliation
 
 Every ten seconds, cleanup lists managed pods in the configured namespace. Terminal

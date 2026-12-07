@@ -11,6 +11,9 @@ All lab endpoints require the existing access and refresh cookies and return
   `{ "labId": "<workspace UUID>", "jobId": "<workspace UUID>", "status": "queued" }`.
 - `GET /api/v1/labs/active` returns the user's queued/running lab as
   `{ "labId": "<workspace UUID>", "status": "queued" }`, or JSON `null`.
+- `GET /api/v1/labs/running-count` returns `{ "runningLabs": 0, "observedAt": "<ISO timestamp>" }`
+  from the manager's latest successful PostgreSQL snapshot, or JSON `null` before
+  the first successful poll.
 - `GET /api/v1/labs/:labId/status` returns HTTP 200 and
   `{ "labId": "<workspace UUID>", "status": "queued" }` with `Cache-Control: no-store`.
 

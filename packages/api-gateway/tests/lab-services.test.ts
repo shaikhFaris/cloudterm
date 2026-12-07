@@ -6,7 +6,8 @@ import type { Transaction } from '../src/types/db';
 process.env.DB_URL ??= 'postgresql://test:test@127.0.0.1:5432/test';
 const userId = '83bcfe2d-bcaa-41e5-8b3a-4875ee43019a';
 const labId = '4d3f5c21-cfde-4e53-a7d5-bf43a513d153';
-const workspace = { id: labId, userId, status: 'queued' as const, createdAt: new Date() };
+const workspace = { id: labId, userId, status: 'queued' as const, createdAt: new Date(), expiresAt: null };
+const queuedLab = { labId, status: 'queued' as const, expiresAt: null };
 const add = mock(async (..._args: unknown[]) => ({ id: 'job-id' }));
 const records = new Map<string, string>();
 const get = mock(async (key: string) => records.get(key) ?? null);
@@ -32,8 +33,9 @@ describe('lab status service', () => {
   test('returns each persisted lifecycle status without consulting the queue', async () => {
     const lookup = spyOn(repository, 'findOwnedLabStatus');
     for (const status of ['queued', 'running', 'deleted'] as const) {
-      lookup.mockResolvedValue({ labId, status });
-      expect(await getLabStatus(userId, labId)).toEqual({ labId, status });
+      const lab = { ...queuedLab, status };
+      lookup.mockResolvedValue(lab);
+      expect(await getLabStatus(userId, labId)).toEqual(lab);
       expect(lookup).toHaveBeenLastCalledWith(userId, labId);
     }
     expect(add).not.toHaveBeenCalled();
@@ -53,16 +55,16 @@ describe('lab status service', () => {
   });
 
   test('the SQL lookup includes both lab ID and authenticated owner and selects only public fields', async () => {
-    const limit = mock(async (_count: number) => [{ labId, status: 'queued' as const }]);
+    const limit = mock(async (_count: number) => [queuedLab]);
     const where = mock((_condition: unknown) => ({ limit }));
     const from = mock((_table: unknown) => ({ where }));
     const select = spyOn(db, 'select').mockReturnValue({ from } as unknown as ReturnType<typeof db.select>);
-    expect(await repository.findOwnedLabStatus(userId, labId)).toEqual({ labId, status: 'queued' });
+    expect(await repository.findOwnedLabStatus(userId, labId)).toEqual(queuedLab);
     const sql = new PgDialect().sqlToQuery(where.mock.calls[0]![0] as SQL);
     expect(sql.params).toEqual([labId, userId]);
     expect(sql.sql).toContain('"workspaces"."id"');
     expect(sql.sql).toContain('"workspaces"."user_id"');
-    expect(Object.keys(select.mock.calls[0]![0]!)).toEqual(['labId', 'status']);
+    expect(Object.keys(select.mock.calls[0]![0]!)).toEqual(['labId', 'status', 'expiresAt']);
     expect(limit).toHaveBeenCalledWith(1);
   });
 });
@@ -116,7 +118,7 @@ describe('lab creation service', () => {
   test('retains queued intent on an enqueue outage and safely retries the same lab', async () => {
     add.mockRejectedValueOnce(new Error('Queue unavailable'));
     await expect(createLab(userId, idempotencyKey)).rejects.toMatchObject({ status: 503 });
-    spyOn(repository, 'findOwnedLabStatus').mockResolvedValue({ labId, status: 'queued' });
+    spyOn(repository, 'findOwnedLabStatus').mockResolvedValue(queuedLab);
     expect(await createLab(userId, idempotencyKey)).toMatchObject({ labId, status: 'queued' });
     expect(repository.insertWorkspace).toHaveBeenCalledTimes(1);
     expect(add).toHaveBeenCalledTimes(2);
@@ -124,7 +126,7 @@ describe('lab creation service', () => {
 
   test('replaying an ended lab never starts another pod', async () => {
     await rememberLabRequest(userId, idempotencyKey, labId);
-    spyOn(repository, 'findOwnedLabStatus').mockResolvedValue({ labId, status: 'deleted' });
+    spyOn(repository, 'findOwnedLabStatus').mockResolvedValue({ ...queuedLab, status: 'deleted' });
     expect(await createLab(userId, idempotencyKey)).toMatchObject({ labId, status: 'deleted' });
     expect(repository.insertWorkspace).not.toHaveBeenCalled();
     expect(add).not.toHaveBeenCalled();
@@ -173,7 +175,7 @@ describe('lab creation service', () => {
 
   test('concurrent requests with different keys create just one workspace under the owner lock', async () => {
     let pending = Promise.resolve();
-    let active: { labId: string; status: 'queued' } | null = null;
+    let active: typeof queuedLab | null = null;
     spyOn(db, 'transaction').mockImplementation((callback) => {
       const result = pending.then(() => callback({} as Transaction));
       pending = result.then(() => {}, () => {});
@@ -182,7 +184,7 @@ describe('lab creation service', () => {
     spyOn(repository, 'findActiveLab').mockImplementation(async () => active);
     spyOn(repository, 'findOwnedLabStatus').mockImplementation(async () => active ?? undefined);
     spyOn(repository, 'insertWorkspace').mockImplementation(async () => {
-      active = { labId, status: 'queued' };
+      active = queuedLab;
       return workspace;
     });
     const results = await Promise.all([

@@ -1,4 +1,4 @@
-import { pgEnum, pgTable, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
+import { integer, pgEnum, pgTable, text, timestamp, uuid, varchar } from 'drizzle-orm/pg-core';
 
 export const workspaceStatusEnum = pgEnum('workspace_status', ['queued', 'running', 'deleted']);
 
@@ -35,4 +35,10 @@ export const workspaceTable = pgTable('workspaces', {
   userId: uuid('user_id')
     .references(() => usersTable.id, { onDelete: 'cascade' })
     .notNull(),
+});
+
+export const labCountTable = pgTable('lab_count', {
+  id: integer('id').primaryKey(),
+  runningLabs: integer('running_labs').notNull(),
+  observedAt: timestamp('observed_at', { withTimezone: true }).notNull(),
 });

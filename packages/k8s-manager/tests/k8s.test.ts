@@ -45,8 +45,10 @@ const repository = await import('../src/workspace-repository');
 const originalMarkRunning = repository.markWorkspaceRunning;
 const originalFindOwned = repository.findOwnedWorkspace;
 const { db } = await import('shared/db/drizzle');
+const labCountStore = await import('shared/db/lab-count');
 const lifecycle = await import('../src/k8s');
 const { createPod, cleanupWorker } = lifecycle;
+const { refreshRunningLabCount } = await import('../src/lab-count-worker');
 const { processLabJob } = await import('../src/lab-processor');
 let findOwned: Mock<typeof repository.findOwnedWorkspace>;
 let markRunning: Mock<typeof repository.markWorkspaceRunning>;
@@ -335,6 +337,36 @@ describe('workspace cleanup and reconciliation', () => {
     await cleanupWorker(polling());
     expect(deleteNamespacedPod).not.toHaveBeenCalled();
     expect(markDeleted).not.toHaveBeenCalled();
+  });
+});
+
+describe('running lab count', () => {
+  test('saves the Ready workspace count and records a successful empty list as zero', async () => {
+    listNamespacedPod.mockResolvedValueOnce({ items: [
+      pod(),
+      pod(secondId, 'Running', false),
+      { ...pod(secondId), metadata: { deletionTimestamp: new Date() } },
+    ] });
+    const save = spyOn(labCountStore, 'saveRunningLabCount').mockResolvedValue();
+
+    await refreshRunningLabCount();
+    await refreshRunningLabCount();
+
+    expect(listNamespacedPod).toHaveBeenCalledWith({
+      namespace,
+      labelSelector: 'app=cloudterm,workspaceId',
+      fieldSelector: 'status.phase=Running',
+    }, expect.any(Object));
+    expect(save).toHaveBeenNthCalledWith(1, 1, expect.any(Date));
+    expect(save).toHaveBeenNthCalledWith(2, 0, expect.any(Date));
+  });
+
+  test('keeps the previous snapshot when Kubernetes is unavailable', async () => {
+    listNamespacedPod.mockRejectedValueOnce(new Error('Kubernetes unavailable'));
+    const save = spyOn(labCountStore, 'saveRunningLabCount').mockResolvedValue();
+
+    await expect(refreshRunningLabCount()).rejects.toThrow('Kubernetes unavailable');
+    expect(save).not.toHaveBeenCalled();
   });
 });
 
