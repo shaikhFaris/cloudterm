@@ -11,7 +11,13 @@ const stages = [
   { label: 'Running', description: 'Workspace ready to use', color: 'bg-[#3c805f]' },
 ] as const;
 
-export function LabActivityPanel({ activity, loading }: { activity?: LabActivity; loading: boolean }) {
+export function LabActivityPanel({
+  activity,
+  loading,
+}: {
+  activity?: LabActivity;
+  loading: boolean;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const queued = activity?.queue?.queuedLabs ?? null;
   const pending = activity?.queue?.pendingLabs ?? null;
@@ -61,9 +67,11 @@ export function LabActivityPanel({ activity, loading }: { activity?: LabActivity
   const counts = [queued, pending, running];
 
   return (
-    <section aria-labelledby="lab-activity-title" className="overflow-hidden rounded-xl border bg-card shadow-sm">
+    <section
+      aria-label="Lab activity"
+      className="overflow-hidden rounded-xl border bg-card shadow-sm"
+    >
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-5 pt-4 sm:px-6">
-        <h2 id="lab-activity-title" className="font-serif text-xl font-semibold tracking-tight">Lab activity</h2>
         {observedAt && (
           <p className="text-xs text-muted-foreground">
             Running count updated{' '}
@@ -74,8 +82,13 @@ export function LabActivityPanel({ activity, loading }: { activity?: LabActivity
         )}
       </div>
       <div className={styles.scene}>
-        <canvas ref={canvas} width={labSceneSize.width * 2} height={labSceneSize.height * 2}
-          aria-hidden="true" className="relative block h-auto w-full" />
+        <canvas
+          ref={canvas}
+          width={labSceneSize.width * 2}
+          height={labSceneSize.height * 2}
+          aria-hidden="true"
+          className="relative block h-auto w-full"
+        />
       </div>
       <dl className="grid grid-cols-3 divide-x border-t bg-card/70">
         {stages.map(({ label, description, color }, index) => {
@@ -83,15 +96,25 @@ export function LabActivityPanel({ activity, loading }: { activity?: LabActivity
           return (
             <div key={label} className="min-w-0 px-3 py-4 sm:px-5">
               <dt className="flex items-center gap-2 text-sm font-semibold">
-                <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${color}`} />{label}
+                <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${color}`} />
+                {label}
               </dt>
               <dd className="mt-1">
                 <span className="block font-mono text-2xl font-semibold tabular-nums sm:text-3xl">
-                  {count === null ? <><span aria-hidden="true">—</span>
-                    <span className="sr-only">{loading ? 'Loading' : 'Count unavailable'}</span></>
-                    : <span key={count} className={styles.count}>{count}</span>}
+                  {count === null ? (
+                    <>
+                      <span aria-hidden="true">—</span>
+                      <span className="sr-only">{loading ? 'Loading' : 'Count unavailable'}</span>
+                    </>
+                  ) : (
+                    <span key={count} className={styles.count}>
+                      {count}
+                    </span>
+                  )}
                 </span>
-                <span className="mt-1 block text-xs leading-snug text-muted-foreground">{description}</span>
+                <span className="mt-1 block text-xs leading-snug text-muted-foreground">
+                  {description}
+                </span>
               </dd>
             </div>
           );

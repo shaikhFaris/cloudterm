@@ -4,12 +4,14 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ### Lab terminal
 
-On `/dashboard/new-labs`, a running lab shows an xterm terminal. It connects
+On `/dashboard`, a running lab shows an xterm terminal. It connects
 directly to `NEXT_PUBLIC_GATEWAY_URL` (default `http://localhost:3500`) using
 Socket.IO with credentials and `auth: { labId }`. Set this public URL in
 `packages/web/.env.local` if the browser reaches the gateway at another address,
 then restart Next.js. In production it must be a browser-accessible HTTPS URL.
 The existing `/api/v1` rewrite does not proxy this socket connection.
+
+The former `/dashboard/new-labs` URL redirects to `/dashboard`.
 
 Set the gateway's `FRONTEND_ORIGIN` to the frontend origin, such as
 `http://localhost:3000`, and use the same hostname for login and the gateway so
