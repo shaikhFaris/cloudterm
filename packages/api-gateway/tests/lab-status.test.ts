@@ -8,7 +8,7 @@ process.env.DB_URL ??= 'postgresql://test:test@127.0.0.1:5432/test';
 const services = await import('../src/modules/lab/lab-services');
 const labCountStore = await import('shared/db/lab-count');
 const {
-  handleCreateLab, handleGetActiveLab, handleGetLabStatus, handleGetRunningLabCount,
+  handleCreateLab, handleGetActiveLab, handleGetLabActivity, handleGetLabStatus, handleGetRunningLabCount,
 } = await import('../src/modules/lab/lab-controller');
 let getLabStatus: ReturnType<typeof spyOn<typeof services, 'getLabStatus'>>;
 afterEach(() => mock.restore());
@@ -39,6 +39,20 @@ describe('running lab count handler', () => {
       expect(res.set).toHaveBeenCalledWith('Cache-Control', 'no-store');
     }
   });
+});
+
+test('lab activity requires authentication and returns the combined counts uncached', async () => {
+  const snapshot = { queue: { queuedLabs: 3, pendingLabs: 1 }, running: null };
+  const getActivity = spyOn(services, 'getLabActivity').mockResolvedValue(snapshot);
+  const res = response();
+
+  await expect(handleGetLabActivity({} as Request, res as unknown as Response, mock()))
+    .rejects.toMatchObject({ status: 401 });
+  expect(getActivity).not.toHaveBeenCalled();
+  await handleGetLabActivity({ user: { id: userId } } as Request, res as unknown as Response, mock());
+  expect(res.status).toHaveBeenCalledWith(200);
+  expect(res.json).toHaveBeenCalledWith(snapshot);
+  expect(res.set).toHaveBeenCalledWith('Cache-Control', 'no-store');
 });
 
 describe('lab status handler', () => {

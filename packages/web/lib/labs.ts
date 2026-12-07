@@ -15,6 +15,15 @@ const runningLabCountSchema = z.object({
   observedAt: z.iso.datetime({ offset: true }),
 }).nullable();
 
+const labActivitySchema = z.object({
+  queue: z.object({
+    queuedLabs: z.number().int().nonnegative(),
+    pendingLabs: z.number().int().nonnegative(),
+  }).nullable(),
+  running: runningLabCountSchema,
+});
+export type LabActivity = z.infer<typeof labActivitySchema>;
+
 export async function createLab(idempotencyKey: string): Promise<Lab> {
   const { data } = await api.post('/labs/create', {}, { headers: { 'Idempotency-Key': idempotencyKey } });
   return labSchema.parse(data);
@@ -28,6 +37,11 @@ export async function getActiveLab(signal?: AbortSignal): Promise<Lab | null> {
 export async function getRunningLabCount(signal?: AbortSignal) {
   const { data } = await api.get('/labs/running-count', { signal });
   return runningLabCountSchema.parse(data);
+}
+
+export async function getLabActivity(signal?: AbortSignal): Promise<LabActivity> {
+  const { data } = await api.get('/labs/activity', { signal });
+  return labActivitySchema.parse(data);
 }
 
 export async function getLabStatus(labId: string, signal?: AbortSignal): Promise<Lab> {

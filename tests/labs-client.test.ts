@@ -1,6 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { api } from '../packages/web/lib/api-client';
-import { createLab, getActiveLab, getLabStatus, getRunningLabCount, labPollInterval } from '../packages/web/lib/labs';
+import { createLab, getActiveLab, getLabActivity, getLabStatus, getRunningLabCount, labPollInterval } from '../packages/web/lib/labs';
 import { formatLabTime, remainingLabSeconds } from '../packages/web/lib/lab-timer';
 
 const labId = '4d3f5c21-cfde-4e53-a7d5-bf43a513d153';
@@ -51,6 +51,14 @@ test('running lab count preserves zero, observation time, and the unavailable st
   expect(await getRunningLabCount(signal)).toBeNull();
   expect(await getRunningLabCount(signal)).toEqual(snapshot);
   expect(get).toHaveBeenCalledWith('/labs/running-count', { signal });
+});
+
+test('lab activity keeps queue counts available when there is no running observation', async () => {
+  const signal = new AbortController().signal;
+  const activity = { queue: { queuedLabs: 3, pendingLabs: 0 }, running: null };
+  const get = spyOn(api, 'get').mockResolvedValueOnce({ data: activity });
+  expect(await getLabActivity(signal)).toEqual(activity);
+  expect(get).toHaveBeenCalledWith('/labs/activity', { signal });
 });
 
 test('status polling uses the owned lab endpoint and can be cancelled', async () => {

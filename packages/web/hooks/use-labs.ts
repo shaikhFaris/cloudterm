@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createLab, getActiveLab, getLabStatus, getRunningLabCount, labPollInterval, type Lab } from '@/lib/labs';
+import { createLab, getActiveLab, getLabActivity, getLabStatus, labPollInterval, type Lab } from '@/lib/labs';
 
 export function useLabs(userId: string) {
   const client = useQueryClient();
@@ -19,9 +19,9 @@ export function useLabs(userId: string) {
     // Discover labs started in another tab while this page is idle.
     refetchInterval: 5_000,
   });
-  const runningCount = useQuery({
-    queryKey: ['labs', userId, 'running-count'],
-    queryFn: ({ signal }) => getRunningLabCount(signal),
+  const activity = useQuery({
+    queryKey: ['labs', userId, 'activity'],
+    queryFn: ({ signal }) => getLabActivity(signal),
     refetchInterval: 5_000,
   });
   const labId = active.data?.labId ?? selected;
@@ -62,5 +62,5 @@ export function useLabs(userId: string) {
     if (labId) await status.refetch();
   }
 
-  return { lab, active, status, runningCount, mutation, canCreate, start, checkAgain };
+  return { lab, active, status, activity, mutation, canCreate, start, checkAgain };
 }
