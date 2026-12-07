@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  async redirects() {
+    return [{ source: '/dashboard/new-labs', destination: '/dashboard', permanent: true }];
+  },
   async rewrites() {
     const gatewayUrl = process.env.API_GATEWAY_URL ?? 'http://localhost:3500';
     return [

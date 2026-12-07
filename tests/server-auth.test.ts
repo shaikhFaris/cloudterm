@@ -89,7 +89,7 @@ test('renewal forwards only session Set-Cookie headers and requires an HttpOnly 
   await expect(renewSession('refresh', { gatewayUrl, fetch: invalid as typeof fetch })).rejects.toBeInstanceOf(AuthServiceUnavailableError);
 });
 
-function refreshRequest(origin = appOrigin, returnTo = '/dashboard/new-labs', site = 'same-origin') {
+function refreshRequest(origin = appOrigin, returnTo = '/dashboard', site = 'same-origin') {
   return new Request(`${appOrigin}/auth/refresh`, {
     method: 'POST', headers: { Origin: origin, 'Sec-Fetch-Site': site },
     body: new URLSearchParams({ returnTo }),
@@ -113,7 +113,7 @@ test('successful renewal sets cookies on a 303 response and returns only to an a
   } }));
   const response = await handleSessionRefresh(refreshRequest(), { gatewayUrl, appOrigin, refreshToken: 'refresh', fetch: upstream as typeof fetch });
   expect(response.status).toBe(303);
-  expect(response.headers.get('location')).toMatch(/^\/dashboard\/new-labs\?authRenewed=\d{13}$/);
+  expect(response.headers.get('location')).toMatch(/^\/dashboard\?authRenewed=\d{13}$/);
   expect(response.headers.getSetCookie()).toHaveLength(1);
   expect(response.headers.get('cache-control')).toBe('no-store');
   expect(response.headers.get('location')).not.toContain('accessToken');
@@ -125,7 +125,7 @@ test('renewal distinguishes expired sessions from backend outages without a redi
   const first = await handleSessionRefresh(refreshRequest(), { gatewayUrl, appOrigin, refreshToken: 'refresh', fetch: expired as typeof fetch });
   expect(first.headers.get('location')).toBe('/login?error=session_expired');
   const second = await handleSessionRefresh(refreshRequest(), { gatewayUrl, appOrigin, refreshToken: 'refresh', fetch: failed as typeof fetch });
-  expect(second.headers.get('location')).toBe('/auth/renew?error=unavailable&returnTo=%2Fdashboard%2Fnew-labs');
+  expect(second.headers.get('location')).toBe('/auth/renew?error=unavailable&returnTo=%2Fdashboard');
   expect(second.headers.getSetCookie()).toHaveLength(0);
 });
 
@@ -133,7 +133,8 @@ test('return destinations cannot be external, protocol-relative, or unrecognized
   for (const path of ['https://evil.example', '//evil.example', '/\\evil.example', '/dashboard/../admin', '/admin', ['/dashboard']]) {
     expect(getAuthReturnPath(path)).toBe('/dashboard');
   }
-  expect(getRenewalLocation('/dashboard/new-labs')).toBe('/auth/renew?returnTo=%2Fdashboard%2Fnew-labs');
+  expect(getRenewalLocation('/dashboard')).toBe('/auth/renew?returnTo=%2Fdashboard');
+  expect(getRenewalLocation('/dashboard/new-labs')).toBe('/auth/renew?returnTo=%2Fdashboard');
   expect(getRenewedLocation('https://evil.example', 1_800_000_000_000)).toBe('/dashboard?authRenewed=1800000000000');
   expect(hasRecentRenewal('1800000000000', 1_800_000_000_500)).toBe(true);
   expect(hasRecentRenewal('1800000000000', 1_800_000_060_000)).toBe(false);

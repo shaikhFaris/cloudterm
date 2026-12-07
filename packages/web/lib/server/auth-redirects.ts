@@ -1,8 +1,11 @@
-const returnPaths = new Set(['/dashboard', '/dashboard/new-labs']);
+import { dashboardRoutes } from '../dashboard-routes';
+
+const dashboardHome = dashboardRoutes.home.href;
+const returnPaths = new Set<string>([dashboardHome]);
 
 /** Add new protected destinations explicitly; never accept arbitrary redirect URLs. */
 export function getAuthReturnPath(value: unknown): string {
-  return typeof value === 'string' && returnPaths.has(value) ? value : '/dashboard';
+  return typeof value === 'string' && returnPaths.has(value) ? value : dashboardHome;
 }
 
 export function getRenewalLocation(returnTo: string): string {

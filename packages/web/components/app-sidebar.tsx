@@ -2,11 +2,10 @@
 
 import * as React from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { dashboardRoutes } from '@/lib/dashboard-routes';
 
-import { NavDocuments } from '@/components/nav-documents';
 import { NavMain } from '@/components/nav-main';
-import { NavSecondary } from '@/components/nav-secondary';
 import { NavUser } from '@/components/nav-user';
 import type { AuthUser } from '@/lib/auth-types';
 import {
@@ -18,55 +17,14 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from '@/components/ui/sidebar';
-import {
-  LayoutDashboardIcon,
-  Settings2Icon,
-  CircleHelpIcon,
-  SearchIcon,
-  CommandIcon,
-  FlaskConical,
-  RotateCcwClock,
-} from 'lucide-react';
+import { GalleryVerticalEndIcon } from 'lucide-react';
 
-const data = {
-  navMain: [
-    {
-      title: dashboardRoutes.home.title,
-      url: dashboardRoutes.home.href,
-      icon: <LayoutDashboardIcon />,
-    },
-  ],
-  navSecondary: [
-    {
-      title: 'Settings',
-      url: '#',
-      icon: <Settings2Icon />,
-    },
-    {
-      title: 'Get Help',
-      url: '#',
-      icon: <CircleHelpIcon />,
-    },
-    {
-      title: 'Search',
-      url: '#',
-      icon: <SearchIcon />,
-    },
-  ],
-  lab: [
-    {
-      name: dashboardRoutes.newLabs.title,
-      url: dashboardRoutes.newLabs.href,
-      icon: <FlaskConical />,
-    },
-    {
-      name: 'History',
-      url: '#',
-      icon: <RotateCcwClock />,
-    },
-  ],
-};
-export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sidebar> & { user: AuthUser }) {
+export function AppSidebar({
+  user,
+  ...props
+}: React.ComponentProps<typeof Sidebar> & { user: AuthUser }) {
+  const pathname = usePathname();
+
   return (
     <Sidebar collapsible="offcanvas" {...props}>
       <SidebarHeader>
@@ -74,21 +32,23 @@ export function AppSidebar({ user, ...props }: React.ComponentProps<typeof Sideb
           <SidebarMenuItem>
             <SidebarMenuButton
               className="data-[slot=sidebar-menu-button]:p-1.5!"
-              render={<Link href={dashboardRoutes.home.href} />}
+              render={<Link href={dashboardRoutes.home.href} aria-current={pathname === dashboardRoutes.home.href ? 'page' : undefined} />}
             >
-              <CommandIcon className="size-5!" />
+              <div className="bg-primary text-primary-foreground size-6 flex items-center justify-center rounded-md">
+                <GalleryVerticalEndIcon className="size-4" aria-hidden="true" />
+              </div>
               <span className="text-base font-semibold">CloudTerm</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>
       <SidebarContent>
-        <NavMain items={data.navMain} />
-        <NavDocuments items={data.lab} />
-        <NavSecondary items={data.navSecondary} className="mt-auto" />
+        <NavMain />
       </SidebarContent>
       <SidebarFooter>
-        <NavUser user={{ name: user.email.split('@')[0] || user.email, email: user.email, avatar: '' }} />
+        <NavUser
+          user={{ name: user.email.split('@')[0] || user.email, email: user.email, avatar: '' }}
+        />
       </SidebarFooter>
     </Sidebar>
   );

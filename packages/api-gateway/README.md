@@ -49,7 +49,7 @@ recovering API crashes or Redis enqueue outages without creating another row.
 If enqueueing fails, creation returns 503 while preserving queued intent; the
 same key is safe to retry. Running/deleted labs are never re-enqueued by creation.
 
-The new-lab page restores active labs after reload, polls a queued lab every two
+The dashboard restores active labs after reload, polls a queued lab every two
 seconds and a running lab every five seconds, and stops that lab's polling once
 deleted. An active-lab check every five seconds discovers creations in other tabs.
 Polling pauses in the background and stops when the component unmounts. A pending
