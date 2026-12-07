@@ -1,0 +1,32 @@
+.scene {
+  position: relative;
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse at 17% 62%, #ffc9aa45, transparent 34%),
+    radial-gradient(ellipse at 51% 48%, #c7b8f046, transparent 34%),
+    radial-gradient(ellipse at 84% 62%, #b2dfc147, transparent 34%);
+}
+
+.scene::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background-image: radial-gradient(circle, #55473642 0.75px, transparent 1px);
+  background-size: 15px 15px;
+  mask-image: linear-gradient(transparent, black 32%, black 78%, transparent);
+  content: '';
+}
+
+.count {
+  display: inline-block;
+  animation: count-in 220ms ease-out both;
+}
+
+@keyframes count-in {
+  from { opacity: 0.35; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .count { animation: none; }
+}

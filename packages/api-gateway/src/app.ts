@@ -16,6 +16,10 @@ morgan.token('safe-path', (req) => (req.url ?? '').split('?')[0] ?? '/');
 app.use(morgan(':method :safe-path :status :response-time ms'));
 app.use(CookieParser());
 
+app.get('/healthz', (_req, res) => {
+  res.status(200).json({ service: 'api-gateway', status: 'ok' });
+});
+
 app.use('/api/v1', v1Routes);
 
 app.use(handle404);

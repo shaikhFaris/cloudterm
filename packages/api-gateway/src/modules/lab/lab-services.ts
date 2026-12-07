@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { db } from 'shared/db/drizzle';
+import { getRunningLabCount } from 'shared/db/lab-count';
 import { enqueueLab } from 'shared/redis/lab-jobs';
 import { findActiveLab, findOwnedLabStatus, insertWorkspace, lockLabOwner } from './lab-repository';
 import { findLabRequest, rememberLabRequest } from './lab-idempotency';
@@ -12,6 +14,38 @@ export const getLabStatus = async (userId: string, labId: string) => {
 };
 
 export const getActiveLab = (userId: string) => findActiveLab(userId);
+
+async function readLabQueueCounts() {
+  const { labQueue } = await import('shared/redis/Queue');
+  const { waiting = 0, delayed = 0, prioritized = 0, active = 0 } =
+    await labQueue.getJobCounts('waiting', 'delayed', 'prioritized', 'active');
+
+  return { queuedLabs: waiting + delayed + prioritized, pendingLabs: active };
+}
+
+let queueCountsRead: ReturnType<typeof readLabQueueCounts> | undefined;
+
+export async function getLabQueueCounts() {
+  // Share an unfinished Redis read across dashboard requests, including during reconnects.
+  queueCountsRead ??= readLabQueueCounts().finally(() => { queueCountsRead = undefined; });
+  const deadline = new AbortController();
+  try {
+    return await Promise.race([
+      queueCountsRead,
+      delay(2_000, null, { signal: deadline.signal, ref: false }),
+    ]);
+  } finally {
+    deadline.abort();
+  }
+}
+
+export async function getLabActivity() {
+  const [queue, running] = await Promise.allSettled([getLabQueueCounts(), getRunningLabCount()]);
+  return {
+    queue: queue.status === 'fulfilled' ? queue.value : null,
+    running: running.status === 'fulfilled' ? running.value : null,
+  };
+}
 
 export const createLab = async (userId: string, idempotencyKey: string) => {
   const lab = await db.transaction(async (tx) => {

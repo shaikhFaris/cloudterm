@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const manifestPath = 'k8s/k8s-manager-deployment.yaml';
+const labNamespacePath = 'k8s/lab-namespace.yaml';
 const tag = prompt('Which k8s-manager image tag should be deployed? (e.g. 0.4)')?.trim();
 
 if (!tag || !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$/.test(tag)) {
@@ -45,14 +46,15 @@ function run(command: string[], completed: string) {
   console.log(completed);
 }
 
-const kubectl = ['kubectl', '--context=kind-kind', '-n', 'cloudterm'];
+const kubectl = ['kubectl', '--context=kind-kind'];
 run(
   ['docker', 'build', '-f', 'docker/Dockerfile.k8s-manager', '-t', image, '.'],
   `Built ${image}.`,
 );
 run(['kind', 'load', 'docker-image', image, '--name', 'kind'], `Loaded ${image} into kind.`);
+run([...kubectl, 'apply', '-f', labNamespacePath], 'Applied the lab namespace, pod quota, and permissions.');
 run(
-  [...kubectl, 'delete', 'deployment', 'k8s-manager-deployment', '--ignore-not-found'],
+  [...kubectl, '-n', 'cloudterm', 'delete', 'deployment', 'k8s-manager-deployment', '--ignore-not-found'],
   'Cleared the previous Deployment.',
 );
 run([...kubectl, 'apply', '-f', manifestPath], 'Applied the Deployment in cloudterm.');

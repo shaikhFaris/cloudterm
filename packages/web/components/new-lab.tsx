@@ -6,9 +6,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { useLabs } from '@/hooks/use-labs';
 import { LabCountdown } from '@/components/lab-countdown';
 import { LabTerminal } from '@/components/lab-terminal';
+import { LabActivityPanel } from '@/components/lab-activity';
 
 export function NewLab({ userId }: { userId: string }) {
-  const { lab, active, status, mutation, canCreate, start, checkAgain } = useLabs(userId);
+  const { lab, active, status, activity, mutation, canCreate, start, checkAgain } = useLabs(userId);
   const queued = lab?.status === 'queued';
   const running = lab?.status === 'running';
   const ended = lab?.status === 'deleted';
@@ -24,6 +25,7 @@ export function NewLab({ userId }: { userId: string }) {
         <h1 className="text-3xl font-semibold tracking-tight">Start a new lab</h1>
         <p className="mt-2 text-muted-foreground">A fresh cloud workspace for your next hands-on session.</p>
       </div>
+      <LabActivityPanel activity={activity.data} loading={activity.isPending} />
       <Card>
         <CardHeader className="gap-3">
           <div className="flex size-12 items-center justify-center rounded-xl bg-primary/10 text-primary">

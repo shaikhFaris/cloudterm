@@ -6,34 +6,64 @@ import type { Transaction } from '../src/types/db';
 process.env.DB_URL ??= 'postgresql://test:test@127.0.0.1:5432/test';
 const userId = '83bcfe2d-bcaa-41e5-8b3a-4875ee43019a';
 const labId = '4d3f5c21-cfde-4e53-a7d5-bf43a513d153';
-const workspace = { id: labId, userId, status: 'queued' as const, createdAt: new Date() };
+const workspace = { id: labId, userId, status: 'queued' as const, createdAt: new Date(), expiresAt: null };
+const queuedLab = { labId, status: 'queued' as const, expiresAt: null };
 const add = mock(async (..._args: unknown[]) => ({ id: 'job-id' }));
+const getJobCounts = mock(async (..._states: string[]): Promise<Record<string, number>> => ({}));
 const records = new Map<string, string>();
 const get = mock(async (key: string) => records.get(key) ?? null);
 const set = mock(async (key: string, value: string, ..._args: unknown[]) => { records.set(key, value); return 'OK'; });
-mock.module('shared/redis/Queue', () => ({ labQueue: { add } }));
+mock.module('shared/redis/Queue', () => ({ labQueue: { add, getJobCounts } }));
 mock.module('../src/modules/lab/lab-redis', () => ({ labRedis: { get, set } }));
 const idempotencyKey = '7e8f67f2-704b-427d-a3f6-95c2ccc47689';
 
 const repository = await import('../src/modules/lab/lab-repository');
 const { db } = await import('shared/db/drizzle');
-const { createLab, getLabStatus } = await import('../src/modules/lab/lab-services');
+const labCountStore = await import('shared/db/lab-count');
+const { createLab, getLabActivity, getLabQueueCounts, getLabStatus } = await import('../src/modules/lab/lab-services');
 const { findLabRequest, rememberLabRequest, LAB_IDEMPOTENCY_TTL_SECONDS } = await import('../src/modules/lab/lab-idempotency');
 
 beforeEach(() => {
   add.mockReset().mockResolvedValue({ id: 'job-id' });
+  getJobCounts.mockReset().mockResolvedValue({});
   records.clear();
   get.mockReset().mockImplementation(async (key) => records.get(key) ?? null);
   set.mockReset().mockImplementation(async (key, value) => { records.set(key, value); return 'OK'; });
 });
 afterEach(() => mock.restore());
 
+describe('lab activity service', () => {
+  test('coalesces queue reads and separates waiting jobs from in-progress provisioning', async () => {
+    const counts = Promise.withResolvers<Record<string, number>>();
+    getJobCounts.mockReturnValueOnce(counts.promise);
+    const reads = [getLabQueueCounts(), getLabQueueCounts()];
+    counts.resolve({ waiting: 4, delayed: 3, prioritized: 1, active: 2 });
+
+    expect(await Promise.all(reads)).toEqual([
+      { queuedLabs: 8, pendingLabs: 2 }, { queuedLabs: 8, pendingLabs: 2 },
+    ]);
+    expect(getJobCounts).toHaveBeenCalledWith('waiting', 'delayed', 'prioritized', 'active');
+    expect(getJobCounts).toHaveBeenCalledTimes(1);
+  });
+
+  test('serves the available source and preserves the difference between zero and unavailable', async () => {
+    const snapshot = { runningLabs: 0, observedAt: new Date() };
+    const readSnapshot = spyOn(labCountStore, 'getRunningLabCount').mockResolvedValueOnce(snapshot);
+    getJobCounts.mockRejectedValueOnce(new Error('Redis unavailable'));
+    expect(await getLabActivity()).toEqual({ queue: null, running: snapshot });
+
+    readSnapshot.mockRejectedValueOnce(new Error('Postgres unavailable'));
+    expect(await getLabActivity()).toEqual({ queue: { queuedLabs: 0, pendingLabs: 0 }, running: null });
+  });
+});
+
 describe('lab status service', () => {
   test('returns each persisted lifecycle status without consulting the queue', async () => {
     const lookup = spyOn(repository, 'findOwnedLabStatus');
     for (const status of ['queued', 'running', 'deleted'] as const) {
-      lookup.mockResolvedValue({ labId, status });
-      expect(await getLabStatus(userId, labId)).toEqual({ labId, status });
+      const lab = { ...queuedLab, status };
+      lookup.mockResolvedValue(lab);
+      expect(await getLabStatus(userId, labId)).toEqual(lab);
       expect(lookup).toHaveBeenLastCalledWith(userId, labId);
     }
     expect(add).not.toHaveBeenCalled();
@@ -53,16 +83,16 @@ describe('lab status service', () => {
   });
 
   test('the SQL lookup includes both lab ID and authenticated owner and selects only public fields', async () => {
-    const limit = mock(async (_count: number) => [{ labId, status: 'queued' as const }]);
+    const limit = mock(async (_count: number) => [queuedLab]);
     const where = mock((_condition: unknown) => ({ limit }));
     const from = mock((_table: unknown) => ({ where }));
     const select = spyOn(db, 'select').mockReturnValue({ from } as unknown as ReturnType<typeof db.select>);
-    expect(await repository.findOwnedLabStatus(userId, labId)).toEqual({ labId, status: 'queued' });
+    expect(await repository.findOwnedLabStatus(userId, labId)).toEqual(queuedLab);
     const sql = new PgDialect().sqlToQuery(where.mock.calls[0]![0] as SQL);
     expect(sql.params).toEqual([labId, userId]);
     expect(sql.sql).toContain('"workspaces"."id"');
     expect(sql.sql).toContain('"workspaces"."user_id"');
-    expect(Object.keys(select.mock.calls[0]![0]!)).toEqual(['labId', 'status']);
+    expect(Object.keys(select.mock.calls[0]![0]!)).toEqual(['labId', 'status', 'expiresAt']);
     expect(limit).toHaveBeenCalledWith(1);
   });
 });
@@ -116,7 +146,7 @@ describe('lab creation service', () => {
   test('retains queued intent on an enqueue outage and safely retries the same lab', async () => {
     add.mockRejectedValueOnce(new Error('Queue unavailable'));
     await expect(createLab(userId, idempotencyKey)).rejects.toMatchObject({ status: 503 });
-    spyOn(repository, 'findOwnedLabStatus').mockResolvedValue({ labId, status: 'queued' });
+    spyOn(repository, 'findOwnedLabStatus').mockResolvedValue(queuedLab);
     expect(await createLab(userId, idempotencyKey)).toMatchObject({ labId, status: 'queued' });
     expect(repository.insertWorkspace).toHaveBeenCalledTimes(1);
     expect(add).toHaveBeenCalledTimes(2);
@@ -124,7 +154,7 @@ describe('lab creation service', () => {
 
   test('replaying an ended lab never starts another pod', async () => {
     await rememberLabRequest(userId, idempotencyKey, labId);
-    spyOn(repository, 'findOwnedLabStatus').mockResolvedValue({ labId, status: 'deleted' });
+    spyOn(repository, 'findOwnedLabStatus').mockResolvedValue({ ...queuedLab, status: 'deleted' });
     expect(await createLab(userId, idempotencyKey)).toMatchObject({ labId, status: 'deleted' });
     expect(repository.insertWorkspace).not.toHaveBeenCalled();
     expect(add).not.toHaveBeenCalled();
@@ -173,7 +203,7 @@ describe('lab creation service', () => {
 
   test('concurrent requests with different keys create just one workspace under the owner lock', async () => {
     let pending = Promise.resolve();
-    let active: { labId: string; status: 'queued' } | null = null;
+    let active: typeof queuedLab | null = null;
     spyOn(db, 'transaction').mockImplementation((callback) => {
       const result = pending.then(() => callback({} as Transaction));
       pending = result.then(() => {}, () => {});
@@ -182,7 +212,7 @@ describe('lab creation service', () => {
     spyOn(repository, 'findActiveLab').mockImplementation(async () => active);
     spyOn(repository, 'findOwnedLabStatus').mockImplementation(async () => active ?? undefined);
     spyOn(repository, 'insertWorkspace').mockImplementation(async () => {
-      active = { labId, status: 'queued' };
+      active = queuedLab;
       return workspace;
     });
     const results = await Promise.all([

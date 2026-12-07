@@ -8,7 +8,7 @@ import logger from 'shared/utils/logger';
 import jwt from 'jsonwebtoken';
 Object.assign(process.env, {
   NODE_ENV: 'dev', PORT: '3001', COOKIE_DOMAIN: 'localhost', FRONTEND_ORIGIN: 'http://localhost:3000',
-  K8S_MANAGER_URL: 'http://127.0.0.1:1', SHARED_KEY: 'test-manager-key',
+  K8S_MANAGER_URL: 'http://127.0.0.1:1', SHARED_KEY: 'test-only-shared-key-at-least-32-bytes',
   JWT_ACCESS_TOKEN_SECRET: 'test-access-secret', JWT_ACCESS_TOKEN_TIME_IN_MS: '60000',
   JWT_REFRESH_TOKEN_SECRET: 'test-refresh-secret', JWT_REFRESH_TOKEN_TIME_IN_MS: '120000',
   DB_URL: 'postgresql://test:test@localhost:5432/test',
@@ -236,13 +236,17 @@ describe('Socket.IO server', () => {
     expect(second.io.sockets.sockets.has(firstClient.id)).toBe(false);
   });
 
-  test('uses the configured frontend origin for REST preflight and Socket.IO polling', async () => {
+  test('serves health checks and applies the frontend origin to REST and Socket.IO', async () => {
     const configuredOrigin = 'https://cloudterm.example';
     env.FRONTEND_ORIGIN = configuredOrigin;
     // Exercise the Express middleware without starting the lab router's Redis clients.
     mock.module('../src/routes/v1', () => ({ v1Routes: Router() }));
     const { default: app } = await import('../src/app');
     const { url } = await startServer({}, app);
+
+    const health = await fetch(`${url}/healthz`);
+    expect(health.status).toBe(200);
+    expect(await health.json()).toEqual({ service: 'api-gateway', status: 'ok' });
 
     for (const requestOrigin of [configuredOrigin, 'https://other.example']) {
       const preflight = await fetch(`${url}/api/v1/labs/active`, {

@@ -9,6 +9,7 @@ const envSchema = z.object({
   REDIS_HOST: z.string(),
   REDIS_PORT: z.coerce.number().default(6379),
   SHARED_KEY: z.string().min(32),
+  ACTIVE_DEADLINE_SECONDS: z.coerce.number().default(300),
 });
 
 const res = envSchema.safeParse(process.env);

@@ -1,6 +1,7 @@
 import { type RequestHandler } from 'express';
+import { getRunningLabCount } from 'shared/db/lab-count';
 import { ApiError } from 'shared/utils/ApiError';
-import { createLab, getActiveLab, getLabStatus } from './lab-services';
+import { createLab, getActiveLab, getLabActivity, getLabStatus } from './lab-services';
 import { getLabStatusSchema, idempotencyKeySchema } from './lab-schema';
 
 export const handleCreateLab: RequestHandler = async (req, res) => {
@@ -16,6 +17,18 @@ export const handleGetActiveLab: RequestHandler = async (req, res) => {
   res.set('Cache-Control', 'no-store');
   if (!req.user) throw new ApiError(401, 'User not authenticated.');
   res.status(200).json(await getActiveLab(req.user.id));
+};
+
+export const handleGetRunningLabCount: RequestHandler = async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!req.user) throw new ApiError(401, 'User not authenticated.');
+  res.status(200).json(await getRunningLabCount());
+};
+
+export const handleGetLabActivity: RequestHandler = async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!req.user) throw new ApiError(401, 'User not authenticated.');
+  res.status(200).json(await getLabActivity());
 };
 
 export const handleGetLabStatus: RequestHandler = async (req, res) => {
