@@ -6,9 +6,9 @@ import { drawLabActivity, labSceneSize } from './lab-activity-art';
 import styles from './lab-activity.module.css';
 
 const stages = [
-  { label: 'Queued', description: 'Waiting for a worker or pod slot', color: 'bg-[#b95336]' },
-  { label: 'Pending', description: 'A worker is starting the lab', color: 'bg-[#7560ab]' },
-  { label: 'Running', description: 'Workspace ready to use', color: 'bg-[#3c805f]' },
+  { label: 'Queued', description: 'Waiting for a worker or pod slot', empty: 'Queue empty' },
+  { label: 'Pending', description: 'A worker is provisioning the lab pod', empty: 'No pods starting' },
+  { label: 'Running', description: 'Lab pod ready to use', empty: 'No labs running' },
 ] as const;
 
 export function LabActivityPanel({
@@ -30,7 +30,7 @@ export function LabActivityPanel({
     if (!element || !context) return;
 
     const counts = [queued, pending, running];
-    const hasActivity = counts.some((count) => (count ?? 0) > 0);
+    const canAnimate = (queued ?? 0) > 0 || pending !== null || (running ?? 0) > 0;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let visible = false;
     let frame: number | undefined;
@@ -38,7 +38,7 @@ export function LabActivityPanel({
 
     function paint(now: number) {
       if (!context) return;
-      const animate = visible && hasActivity && !reducedMotion.matches;
+      const animate = visible && canAnimate && !reducedMotion.matches;
       drawLabActivity(context, counts, now / 1000, animate);
       frame = animate ? requestAnimationFrame(paint) : undefined;
     }
@@ -90,22 +90,18 @@ export function LabActivityPanel({
           className="relative block h-auto w-full"
         />
       </div>
-      <dl className="grid grid-cols-3 divide-x border-t bg-card/70">
-        {stages.map(({ label, description, color }, index) => {
+      <dl className="grid grid-cols-3 divide-x border-t bg-card">
+        {stages.map(({ label, description, empty }, index) => {
           const count = counts[index] ?? null;
+          const detail = count === null ? (loading ? 'Checking count…' : 'Count unavailable')
+            : count === 0 ? empty : description;
           return (
             <div key={label} className="min-w-0 px-3 py-4 sm:px-5">
-              <dt className="flex items-center gap-2 text-sm font-semibold">
-                <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${color}`} />
-                {label}
-              </dt>
+              <dt className="text-sm font-semibold text-foreground">{label}</dt>
               <dd className="mt-1">
-                <span className="block font-mono text-2xl font-semibold tabular-nums sm:text-3xl">
+                <span className="block font-mono text-2xl font-semibold tabular-nums text-foreground sm:text-3xl">
                   {count === null ? (
-                    <>
-                      <span aria-hidden="true">—</span>
-                      <span className="sr-only">{loading ? 'Loading' : 'Count unavailable'}</span>
-                    </>
+                    <span aria-hidden="true">—</span>
                   ) : (
                     <span key={count} className={styles.count}>
                       {count}
@@ -113,7 +109,7 @@ export function LabActivityPanel({
                   )}
                 </span>
                 <span className="mt-1 block text-xs leading-snug text-muted-foreground">
-                  {description}
+                  {detail}
                 </span>
               </dd>
             </div>
