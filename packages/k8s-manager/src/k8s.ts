@@ -21,6 +21,19 @@ const kc = buildKubeConfig();
 export const k8sApi = kc.makeApiClient(k8s.CoreV1Api);
 export const exec = new k8s.Exec(kc);
 
+type CreatePodResult =
+  | k8sResponse<{ workspaceId: string }>
+  | { success: false; error: string; quotaBlocked: true };
+
+function isLabPodQuotaError(error: unknown): boolean {
+  if (!(error instanceof k8s.ApiException) || error.code !== 403) return false;
+
+  const body: unknown = error.body;
+  const message = typeof body === 'object' && body !== null && 'message' in body ? body.message : body;
+  return typeof message === 'string' &&
+    /\b(?:exceeded quota|status unknown for quota): cloudterm-lab-pods(?:[",]|$)/.test(message);
+}
+
 function belongsToWorkspace(pod: k8s.V1Pod, userId: string, workspaceId: string): boolean {
   return (
     pod.metadata?.name === `workspace-${workspaceId}` &&
@@ -49,7 +62,7 @@ export async function createPod(
   userId: string,
   workspaceId: string,
   options: PodPollOptions = {},
-): Promise<k8sResponse<{ workspaceId: string }>> {
+): Promise<CreatePodResult> {
   let provisioningStarted = false;
   let podUid: string | undefined;
   try {
@@ -137,16 +150,27 @@ export async function createPod(
         requestTimeout(),
       );
     } catch (error) {
-      if (!hasKubernetesCode(error, 409)) throw error;
-      // Retried jobs reuse the existing owned pod instead of creating duplicate workspaces.
-      pod = await k8sApi.readNamespacedPod(
-        { name: `workspace-${workspaceId}`, namespace: NAMESPACE },
-        requestTimeout(),
-      );
+      const quotaBlocked = isLabPodQuotaError(error);
+      if (!quotaBlocked && !hasKubernetesCode(error, 409)) throw error;
+      provisioningStarted = !quotaBlocked;
+
+      // Admission can reject a create before Kubernetes checks for an existing pod of the same name.
+      try {
+        pod = await k8sApi.readNamespacedPod(
+          { name: `workspace-${workspaceId}`, namespace: NAMESPACE },
+          requestTimeout(),
+        );
+      } catch (readError) {
+        if (quotaBlocked && hasKubernetesCode(readError, 404)) {
+          return { success: false, error: 'Lab pod capacity is unavailable.', quotaBlocked: true };
+        }
+        throw readError;
+      }
       if (!belongsToWorkspace(pod, userId, workspaceId)) {
         provisioningStarted = false;
         throw new Error('An unrelated pod already uses this workspace name.');
       }
+      provisioningStarted = true;
     }
     podUid = pod.metadata?.uid;
     const podStartedAt = await waitForPod(k8sApi, `workspace-${workspaceId}`, NAMESPACE, 'ready', {

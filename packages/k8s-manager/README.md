@@ -17,12 +17,30 @@ readiness, and conditionally updates only active rows. A late completion cannot
 revive a deleted workspace. The terminal has an exec readiness probe checking that
 `/workspace` exists and is writable. Readiness waits are bounded to 60 seconds,
 with one-second polling and a ten-second cap on individual Kubernetes requests.
-The existing pod lifetime is 30 seconds; the readiness timeout does not extend it.
+`ACTIVE_DEADLINE_SECONDS` configures the pod lifetime.
 
 Failed provisioning is returned to the job processor as an error so BullMQ retries
 instead of falsely completing the job. New jobs use three attempts with exponential
 backoff starting at one second. After the final failed attempt, the row becomes
 `deleted` only if the manager confirms that no pod remains.
+
+## Lab pod quota
+
+The `cloudterm-labs` namespace has a Kubernetes `ResourceQuota` for 20 non-terminal
+pods. Change `spec.hard.pods` in `k8s/lab-namespace.yaml` to adjust the cap.
+When the quota blocks a new pod, the worker delays that job for five seconds and
+leaves the lab `queued` without spending a provisioning attempt.
+
+The local deployment script applies the namespace, quota, and RBAC before the
+manager Deployment. For other deployments, apply `k8s/lab-namespace.yaml` first.
+The manager runs in `cloudterm` as `cloudterm-worker`. `K8S_NAMESPACE` selects the
+lab namespace. For local token creation, `K8S_SA_NAMESPACE` selects the service
+account's namespace and defaults to `cloudterm`.
+
+When upgrading a deployment that creates labs in `cloudterm`, let those sessions
+finish before switching the manager to `cloudterm-labs`.
+
+## Cleanup and reconciliation
 
 Every ten seconds, cleanup lists managed pods in the configured namespace. Terminal
 or terminating pods are deleted with a UID precondition, then polled for up to

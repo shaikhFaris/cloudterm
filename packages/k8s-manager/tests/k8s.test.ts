@@ -1,17 +1,19 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn } from 'bun:test';
 import { test, type Mock } from 'bun:test';
-import type { CoreV1Api, V1Pod, V1PodList } from '@kubernetes/client-node';
+import { ApiException, type CoreV1Api, type V1Pod, type V1PodList } from '@kubernetes/client-node';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { SQL } from 'drizzle-orm';
 import { EventEmitter } from 'node:events';
 import type { Socket } from 'socket.io';
 
 process.env.DB_URL ??= 'postgresql://test:test@127.0.0.1:5432/test';
+process.env.REDIS_HOST ??= '127.0.0.1';
+process.env.SHARED_KEY ??= 'test-only-shared-key-at-least-32-bytes';
 const namespace = 'test-cloudterm';
 const userId = '83bcfe2d-bcaa-41e5-8b3a-4875ee43019a';
 const workspaceId = '4d3f5c21-cfde-4e53-a7d5-bf43a513d153';
 const secondId = '08ae382d-f322-44fa-92c1-f525eb517305';
-const workspace = { id: workspaceId, userId, status: 'queued' as const, createdAt: new Date() };
+const workspace = { id: workspaceId, userId, status: 'queued' as const, createdAt: new Date(), expiresAt: null };
 const deletedNames = new Set<string>();
 const events: string[] = [];
 
@@ -21,6 +23,12 @@ function pod(id = workspaceId, phase = 'Running', ready = true): V1Pod {
     status: { phase, conditions: [{ type: 'Ready', status: ready ? 'True' : 'False' }] },
   };
 }
+
+function forbiddenPod(message: string) {
+  return new ApiException(403, 'Forbidden', JSON.stringify({ reason: 'Forbidden', message }), {});
+}
+
+const quotaExceeded = 'exceeded quota: cloudterm-lab-pods, requested: pods=1, used: pods=20, limited: pods=20';
 
 const createNamespacedPod = mock(async (_request: Parameters<CoreV1Api['createNamespacedPod']>[0]): Promise<V1Pod> => ({}));
 const readNamespacedPod = mock(async (_request: Parameters<CoreV1Api['readNamespacedPod']>[0]): Promise<V1Pod> => ({}));
@@ -105,7 +113,7 @@ describe('workspace provisioning', () => {
   test('updates the original owned workspace only after its pod is Ready', async () => {
     expect(await createPod(userId, workspaceId, polling())).toEqual({ success: true, data: { workspaceId } });
     expect(findOwned).toHaveBeenCalledWith(userId, workspaceId);
-    expect(markRunning).toHaveBeenCalledWith(userId, workspaceId);
+    expect(markRunning).toHaveBeenCalledWith(userId, workspaceId, expect.any(Date));
     expect(events).toEqual(['create', 'read', 'running']);
     const request = createNamespacedPod.mock.calls[0]?.[0];
     expect(request?.body.metadata?.labels).toMatchObject({ workspaceId, userId });
@@ -331,6 +339,39 @@ describe('workspace cleanup and reconciliation', () => {
 });
 
 describe('queue processing', () => {
+  test('delays the same job when quota admission refuses a new pod', async () => {
+    createNamespacedPod.mockRejectedValueOnce(forbiddenPod(quotaExceeded));
+    readNamespacedPod.mockRejectedValueOnce({ code: 404 });
+    const moveToDelayed = mock(async () => {});
+    const job = { data: { userId, workspaceId }, opts: { attempts: 3 }, attemptsMade: 2, moveToDelayed };
+
+    await expect(processLabJob(job, 'worker-lock')).rejects.toHaveProperty('name', 'DelayedError');
+    expect(moveToDelayed).toHaveBeenCalledWith(expect.any(Number), 'worker-lock');
+    expect(markRunning).not.toHaveBeenCalled();
+    expect(markDeleted).not.toHaveBeenCalled();
+    expect(deleteNamespacedPod).not.toHaveBeenCalled();
+  });
+
+  test('reuses a matching pod when quota admission refuses a replayed create', async () => {
+    createNamespacedPod.mockRejectedValueOnce(forbiddenPod(quotaExceeded));
+    const moveToDelayed = mock(async () => {});
+
+    expect(await processLabJob({ data: { userId, workspaceId }, moveToDelayed }, 'worker-lock'))
+      .toEqual({ workspaceId });
+    expect(markRunning).toHaveBeenCalledWith(userId, workspaceId, expect.any(Date));
+    expect(moveToDelayed).not.toHaveBeenCalled();
+  });
+
+  test('treats a permissions error as an ordinary provisioning failure', async () => {
+    createNamespacedPod.mockRejectedValueOnce(forbiddenPod('User cannot create resource "pods"'));
+    readNamespacedPod.mockRejectedValueOnce({ code: 404 });
+    const moveToDelayed = mock(async () => {});
+    const job = { data: { userId, workspaceId }, opts: { attempts: 3 }, moveToDelayed };
+
+    await expect(processLabJob(job, 'worker-lock')).rejects.toThrow('User cannot create resource');
+    expect(moveToDelayed).not.toHaveBeenCalled();
+  });
+
   test('throws provisioning errors so BullMQ retries them', async () => {
     spyOn(lifecycle, 'createPod').mockResolvedValue({ success: false, error: 'Not ready' });
     const finalize = spyOn(lifecycle, 'finalizeFailedWorkspace').mockResolvedValue();
@@ -371,14 +412,19 @@ describe('queue processing', () => {
 
 describe('workspace query scoping', () => {
   test('running updates filter by workspace, owner, and active status', async () => {
+    const startedAt = new Date();
+    const { ACTIVE_DEADLINE_SECONDS } = await import('../src/constants');
     const returning = mock(async () => [{ id: workspaceId }]);
     const where = mock((_condition: unknown) => ({ returning }));
     const set = mock((_values: unknown) => ({ where }));
     spyOn(db, 'update').mockReturnValue({ set } as unknown as ReturnType<typeof db.update>);
-    expect(await originalMarkRunning(userId, workspaceId)).toBe(true);
+    expect(await originalMarkRunning(userId, workspaceId, startedAt)).toBe(true);
     const sql = new PgDialect().sqlToQuery(where.mock.calls[0]![0] as SQL);
     expect(sql.params).toEqual([workspaceId, userId, 'queued', 'running']);
-    expect(set).toHaveBeenCalledWith({ status: 'running' });
+    expect(set).toHaveBeenCalledWith({
+      status: 'running',
+      expiresAt: new Date(startedAt.getTime() + ACTIVE_DEADLINE_SECONDS * 1000),
+    });
   });
 
   test('workspace lookup always scopes the workspace ID to its owner', async () => {

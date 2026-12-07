@@ -14,7 +14,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 
 // ----- configuration --------------------------------------------------------
 const SA_NAME = process.env.K8S_SA_NAME || 'cloudterm-worker';
-export const NAMESPACE = process.env.K8S_NAMESPACE || 'cloudterm';
+const SA_NAMESPACE = process.env.K8S_SA_NAMESPACE || 'cloudterm';
+export const NAMESPACE = process.env.K8S_NAMESPACE || 'cloudterm-labs';
 const TOKEN_REFRESH_MIN = Number(process.env.K8S_TOKEN_REFRESH_MIN || 50);
 
 // ----- helpers --------------------------------------------------------------
@@ -23,7 +24,7 @@ function kubeconfigPath(): string {
 }
 
 function refreshSaToken(): void {
-  const proc = spawnSync(['kubectl', '-n', NAMESPACE, 'create', 'token', SA_NAME]);
+  const proc = spawnSync(['kubectl', '-n', SA_NAMESPACE, 'create', 'token', SA_NAME]);
   if (proc.exitCode !== 0) {
     console.error('[auth] kubectl create token failed:', proc.stderr.toString());
     return;
