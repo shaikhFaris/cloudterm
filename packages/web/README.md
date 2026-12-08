@@ -21,7 +21,9 @@ still required. An expired access token triggers one HTTP refresh and reconnect.
 Once the shell is connected, type or paste in the terminal. Large pastes are
 split below the gateway's message limit, and xterm displays the shell's output
 as it arrives. The terminal shows when the shell exits or the connection fails
-and offers a reconnect option. Resize fits the frontend display only.
+and offers a reconnect option. The shell TTY follows the terminal's rows and columns.
+The terminal uses a bundled JetBrainsMono Nerd Font Mono webfont from Nerd Fonts
+3.4.0 to render Starship prompt symbols. The font license is in `public/fonts`.
 
 ### GitHub sign-in
 

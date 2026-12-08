@@ -1,12 +1,14 @@
 import type { Socket } from 'socket.io';
 import logger from 'shared/utils/logger';
+import { terminalSizeSchema } from 'shared/types/terminal';
 import z from 'zod';
 import { PassThrough } from 'node:stream';
-import { exec } from '../k8s';
+import { createWorkspaceExec } from '../k8s';
 import { NAMESPACE } from '../k8sConfig';
 
 const workspaceSchema = z.uuid();
 const inputSchema = z.object({ type: z.literal('chars'), input: z.string(), workspaceId: workspaceSchema });
+const resizeSchema = terminalSizeSchema.extend({ workspaceId: workspaceSchema });
 
 export async function registerConnectionHandlers(socket: Socket): Promise<void> {
   const workspace = workspaceSchema.safeParse(socket.handshake.auth.workspaceId);
@@ -18,8 +20,10 @@ export async function registerConnectionHandlers(socket: Socket): Promise<void> 
   }
 
   const workspaceId = workspace.data;
+  const exec = createWorkspaceExec();
   const stdin = new PassThrough();
-  const stdout = new PassThrough().setEncoding('utf8');
+  // The Kubernetes exec client sends dimensions from resizable streams over its TTY resize channel.
+  const stdout = Object.assign(new PassThrough().setEncoding('utf8'), { columns: 80, rows: 24 });
   let ws: Awaited<ReturnType<typeof exec.exec>> | undefined;
   let closed = false;
 
@@ -47,16 +51,21 @@ export async function registerConnectionHandlers(socket: Socket): Promise<void> 
   stdin.on('error', () => abort('TERMINAL_STREAM_FAILED'));
   stdout.on('error', () => abort('TERMINAL_STREAM_FAILED'));
 
-  stdout.on('data', (chunk: string) => {
-    if (!closed && socket.connected) {
-      socket.emit('terminal:output', { type: 'chars', input: chunk });
-    }
-  });
-
   socket.on('terminal:input', (payload: unknown) => {
     if (closed || !ws || ws.readyState !== ws.OPEN) return;
     const result = inputSchema.safeParse(payload);
     if (result.success && result.data.workspaceId === workspaceId) stdin.write(result.data.input);
+  });
+
+  socket.on('terminal:resize', (payload: unknown) => {
+    if (closed || !ws || ws.readyState !== ws.OPEN) return;
+    const result = resizeSchema.safeParse(payload);
+    if (!result.success || result.data.workspaceId !== workspaceId) return;
+    const { cols, rows } = result.data;
+    if (stdout.columns === cols && stdout.rows === rows) return;
+    stdout.columns = cols;
+    stdout.rows = rows;
+    stdout.emit('resize');
   });
 
   try {
@@ -91,6 +100,12 @@ export async function registerConnectionHandlers(socket: Socket): Promise<void> 
     }
     logger.info(`Terminal ready: ${socket.id}`);
     socket.emit('terminal:ready');
+    // Let xterm enable input before it parses shell startup queries that need a reply.
+    stdout.on('data', (chunk: string) => {
+      if (!closed && socket.connected) {
+        socket.emit('terminal:output', { type: 'chars', input: chunk });
+      }
+    });
   } catch {
     abort('TERMINAL_START_FAILED');
   }

@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api-client';
 
 const gatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL ?? 'http://localhost:3500';
+const terminalFont = '"JetBrainsMono Nerd Font Mono"';
+const terminalFontSize = 14;
 const terminalErrors: Record<string, string> = {
   AUTH_REQUIRED: 'Your terminal session has ended. Reconnect to check your sign-in.',
   LAB_EXPIRED: 'Your lab has expired.',
@@ -31,14 +33,16 @@ export function LabTerminal({ labId }: { labId: string }) {
       const [{ Terminal }, { FitAddon }] = await Promise.all([
         import('@xterm/xterm'),
         import('@xterm/addon-fit'),
+        // Load the font before xterm measures its cell width and fits the display.
+        document.fonts.load(`${terminalFontSize}px ${terminalFont}`).catch(() => []),
       ]);
       if (disposed || !container.current) return;
 
       const terminal = new Terminal({
         cursorBlink: true,
         disableStdin: true,
-        fontFamily: 'monospace',
-        fontSize: 14,
+        fontFamily: `${terminalFont}, monospace`,
+        fontSize: terminalFontSize,
         scrollback: 1000,
         theme: { background: '#09090b', foreground: '#e4e4e7' },
       });
@@ -79,6 +83,12 @@ export function LabTerminal({ labId }: { labId: string }) {
         }
       });
 
+      function sendSize({ cols, rows }: { cols: number; rows: number }) {
+        if (ready && socket.connected) socket.emit('terminal:resize', { cols, rows });
+      }
+
+      const resize = terminal.onResize(sendSize);
+
       socket.on('terminal:output', (output: { input?: unknown } | null) => {
         if (typeof output?.input === 'string') terminal.write(output.input);
       });
@@ -90,6 +100,7 @@ export function LabTerminal({ labId }: { labId: string }) {
         if (finished) return;
         ready = true;
         terminal.options.disableStdin = false;
+        sendSize(terminal);
         setStatus('Shell connected');
         terminal.focus();
       });
@@ -129,6 +140,7 @@ export function LabTerminal({ labId }: { labId: string }) {
       cleanup = () => {
         observer.disconnect();
         input.dispose();
+        resize.dispose();
         socket.removeAllListeners();
         socket.disconnect();
         terminal.dispose();

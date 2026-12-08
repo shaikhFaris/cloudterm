@@ -1,5 +1,6 @@
 import type { Socket } from 'socket.io';
 import logger from 'shared/utils/logger';
+import { terminalSizeSchema } from 'shared/types/terminal';
 import z from 'zod';
 import { checkAuth } from '../modules/auth/auth-services';
 import { sessionEvents, sessionEventKey } from '../modules/auth/session-events';
@@ -94,6 +95,12 @@ export function registerConnectionHandlers(socket: Socket): void {
     if (!ready || !manager.connected || !hasTimeRemaining()) return;
     const result = inputSchema.safeParse(payload);
     if (result.success) manager.emit('terminal:input', { ...result.data, workspaceId: access.labId });
+  });
+
+  socket.on('terminal:resize', (payload: unknown) => {
+    if (!ready || !manager.connected || !hasTimeRemaining()) return;
+    const result = terminalSizeSchema.safeParse(payload);
+    if (result.success) manager.emit('terminal:resize', { ...result.data, workspaceId: access.labId });
   });
 
   manager.on('terminal:output', (output: unknown) => {

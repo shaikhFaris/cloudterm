@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn } from 'bun:test';
 import { test, type Mock } from 'bun:test';
-import { ApiException, type CoreV1Api, type V1Pod, type V1PodList } from '@kubernetes/client-node';
+import { ApiException, Exec, type CoreV1Api, type V1Pod, type V1PodList } from '@kubernetes/client-node';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { SQL } from 'drizzle-orm';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import type { Socket } from 'socket.io';
 
 process.env.DB_URL ??= 'postgresql://test:test@127.0.0.1:5432/test';
@@ -91,10 +91,10 @@ test('closes an exec WebSocket that opens after the terminal disconnects', async
   const { registerConnectionHandlers } = await import('../src/sockets/connection-handler');
   const close = mock(() => {});
   const ws = Object.assign(new EventEmitter(), { close, readyState: 1, OPEN: 1 });
-  type ExecSocket = Awaited<ReturnType<typeof lifecycle.exec.exec>>;
+  type ExecSocket = Awaited<ReturnType<Exec['exec']>>;
   let openExec!: (value: ExecSocket) => void;
   const pendingExec = new Promise<ExecSocket>((resolve) => { openExec = resolve; });
-  const startExec = spyOn(lifecycle.exec, 'exec').mockReturnValueOnce(pendingExec);
+  const startExec = spyOn(Exec.prototype, 'exec').mockReturnValueOnce(pendingExec);
   const socket = Object.assign(new EventEmitter(), {
     id: 'test-terminal',
     connected: true,
@@ -114,6 +114,56 @@ test('closes an exec WebSocket that opens after the terminal disconnects', async
   await starting;
   expect(close).toHaveBeenCalledTimes(1);
   expect(ready).not.toHaveBeenCalled();
+});
+
+test('announces readiness before shell startup output and forwards TTY sizes', async () => {
+  const { registerConnectionHandlers } = await import('../src/sockets/connection-handler');
+  const ws = Object.assign(new EventEmitter(), {
+    close: mock(() => {}),
+    readyState: 1,
+    OPEN: 1,
+    send: mock((frame: Buffer) => { ws.emit('frame', frame); }),
+  });
+  const shellQuery = '\x1b[c';
+  const { handler } = lifecycle.createWorkspaceExec();
+  const handlerPrototype = Object.getPrototypeOf(handler) as typeof handler;
+  spyOn(handlerPrototype, 'connect').mockImplementation(async (_path, _text, onBinary) => {
+    onBinary?.(1, Buffer.from(shellQuery));
+    return ws as unknown as Awaited<ReturnType<Exec['exec']>>;
+  });
+  const socket = Object.assign(new EventEmitter(), {
+    id: 'resize-terminal',
+    connected: true,
+    handshake: { auth: { workspaceId } },
+  });
+  const received: string[] = [];
+  socket.on('terminal:ready', () => received.push('ready'));
+  socket.on('terminal:output', () => received.push('output'));
+  const wait = { signal: AbortSignal.timeout(2_000) };
+  const output = once(socket, 'terminal:output', wait);
+  const initialFrame = once(ws, 'frame', wait);
+
+  function expectSize(frame: Buffer, width: number, height: number) {
+    expect(frame[0]).toBe(4);
+    expect(JSON.parse(frame.subarray(1).toString())).toEqual({ width, height });
+  }
+
+  try {
+    await registerConnectionHandlers(socket as unknown as Socket);
+    expect(await output).toEqual([{ type: 'chars', input: shellQuery }]);
+    expect(received).toEqual(['ready', 'output']);
+    expectSize((await initialFrame)[0], 80, 24);
+
+    const resizedFrame = once(ws, 'frame', wait);
+    socket.emit('terminal:resize', { cols: 120, rows: 0, workspaceId });
+    socket.emit('terminal:resize', { cols: 120, rows: 30, workspaceId: secondId });
+    socket.emit('terminal:resize', { cols: 120, rows: 30, workspaceId });
+    expectSize((await resizedFrame)[0], 120, 30);
+    expect(ws.send).toHaveBeenCalledTimes(2);
+  } finally {
+    socket.connected = false;
+    socket.emit('disconnect');
+  }
 });
 
 describe('workspace provisioning', () => {

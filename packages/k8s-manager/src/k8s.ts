@@ -20,7 +20,10 @@ import { env } from './env';
 const kc = buildKubeConfig();
 
 export const k8sApi = kc.makeApiClient(k8s.CoreV1Api);
-export const exec = new k8s.Exec(kc);
+
+export function createWorkspaceExec() {
+  return new k8s.Exec(kc);
+}
 
 type CreatePodResult =
   | k8sResponse<{ workspaceId: string }>
