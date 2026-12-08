@@ -12,6 +12,21 @@ spec:
   hard:
     pods: '20'
 ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: isolate-workspaces
+  namespace: cloudterm-labs
+spec:
+  podSelector:
+    matchLabels:
+      app: cloudterm
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress: []
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

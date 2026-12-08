@@ -22,6 +22,13 @@ spec:
           env:
             - name: K8S_NAMESPACE
               value: cloudterm-labs
+            - name: LAB_RUNTIME
+              value: gvisor
+            - name: LAB_IMAGE
+              valueFrom:
+                configMapKeyRef:
+                  name: cloudterm-lab-image
+                  key: image
             - name: REDIS_PORT
               value: '6379'
             - name: DB_URL

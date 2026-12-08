@@ -9,6 +9,9 @@ import type { Socket } from 'socket.io';
 process.env.DB_URL ??= 'postgresql://test:test@127.0.0.1:5432/test';
 process.env.REDIS_HOST ??= '127.0.0.1';
 process.env.SHARED_KEY ??= 'test-only-shared-key-at-least-32-bytes';
+const labImage = `example.test/cloudterm-lab@sha256:${'a'.repeat(64)}`;
+process.env.LAB_IMAGE = labImage;
+process.env.LAB_RUNTIME = 'gvisor';
 const namespace = 'test-cloudterm';
 const userId = '83bcfe2d-bcaa-41e5-8b3a-4875ee43019a';
 const workspaceId = '4d3f5c21-cfde-4e53-a7d5-bf43a513d153';
@@ -48,6 +51,7 @@ const { db } = await import('shared/db/drizzle');
 const labCountStore = await import('shared/db/lab-count');
 const lifecycle = await import('../src/k8s');
 const { createPod, cleanupWorker } = lifecycle;
+const { env } = await import('../src/env');
 const { refreshRunningLabCount } = await import('../src/lab-count-worker');
 const { processLabJob } = await import('../src/lab-processor');
 let findOwned: Mock<typeof repository.findOwnedWorkspace>;
@@ -102,7 +106,8 @@ test('closes an exec WebSocket that opens after the terminal disconnects', async
   const starting = registerConnectionHandlers(socket as unknown as Socket);
   socket.connected = false;
   socket.emit('disconnect');
-  const [, , , , stdout, , stdin] = startExec.mock.calls[0]!;
+  const [, , , command, stdout, , stdin] = startExec.mock.calls[0]!;
+  expect(command).toEqual(['/bin/bash', '-i']);
   expect(stdout?.destroyed).toBe(true);
   expect(stdin?.destroyed).toBe(true);
   openExec(ws as unknown as ExecSocket);
@@ -119,8 +124,51 @@ describe('workspace provisioning', () => {
     expect(events).toEqual(['create', 'read', 'running']);
     const request = createNamespacedPod.mock.calls[0]?.[0];
     expect(request?.body.metadata?.labels).toMatchObject({ workspaceId, userId });
-    expect(request?.body.spec?.containers[0]?.readinessProbe?.exec?.command).toEqual(['/bin/sh', '-c', 'test -d /workspace && test -w /workspace']);
+    expect(request?.body.spec?.containers[0]?.readinessProbe?.exec?.command).toEqual(['/bin/sh', '-c', 'test -d /home/learner && test -w /home/learner']);
     expect(deleteNamespacedPod).not.toHaveBeenCalled();
+  });
+
+  test('creates sandboxed pods with an immutable image and workspace limits', async () => {
+    expect(await createPod(userId, workspaceId, polling())).toMatchObject({ success: true });
+    const spec = createNamespacedPod.mock.calls[0]?.[0].body.spec;
+    expect(spec).toMatchObject({
+      runtimeClassName: 'gvisor',
+      automountServiceAccountToken: false,
+      enableServiceLinks: false,
+    });
+    const terminal = spec?.containers[0];
+    expect(terminal).toMatchObject({
+      image: labImage,
+      resources: { requests: { 'ephemeral-storage': '256Mi' }, limits: { 'ephemeral-storage': '1Gi' } },
+      securityContext: {
+        runAsNonRoot: true,
+        runAsUser: 10001,
+        runAsGroup: 10001,
+        privileged: false,
+        allowPrivilegeEscalation: false,
+        capabilities: { drop: ['ALL'] },
+      },
+    });
+    expect(terminal?.securityContext?.seccompProfile).toBeUndefined();
+  });
+
+  test('uses the local image and RuntimeDefault seccomp for kind', async () => {
+    const originalRuntime = env.LAB_RUNTIME;
+    const originalImage = env.LAB_IMAGE;
+    try {
+      env.LAB_RUNTIME = 'kind';
+      env.LAB_IMAGE = 'cloudterm-lab:dev';
+      expect(await createPod(userId, workspaceId, polling())).toMatchObject({ success: true });
+      const spec = createNamespacedPod.mock.calls[0]?.[0].body.spec;
+      expect(spec?.runtimeClassName).toBeUndefined();
+      expect(spec?.containers[0]).toMatchObject({
+        image: 'cloudterm-lab:dev',
+        securityContext: { seccompProfile: { type: 'RuntimeDefault' } },
+      });
+    } finally {
+      env.LAB_RUNTIME = originalRuntime;
+      env.LAB_IMAGE = originalImage;
+    }
   });
 
   test('Running phase without Ready=True does not update the database', async () => {

@@ -61,7 +61,7 @@ export async function registerConnectionHandlers(socket: Socket): Promise<void> 
 
   try {
     ws = await exec.exec(
-      NAMESPACE, `workspace-${workspaceId}`, 'terminal', ['/bin/sh'],
+      NAMESPACE, `workspace-${workspaceId}`, 'terminal', ['/bin/bash', '-i'],
       stdout, null, stdin, true,
       (status) => {
         if (status.status === 'Success') {

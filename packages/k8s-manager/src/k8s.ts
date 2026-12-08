@@ -15,6 +15,7 @@ import {
   markWorkspaceRunning,
 } from './workspace-repository';
 import { ACTIVE_DEADLINE_SECONDS } from './constants';
+import { env } from './env';
 
 const kc = buildKubeConfig();
 
@@ -29,9 +30,12 @@ function isLabPodQuotaError(error: unknown): boolean {
   if (!(error instanceof k8s.ApiException) || error.code !== 403) return false;
 
   const body: unknown = error.body;
-  const message = typeof body === 'object' && body !== null && 'message' in body ? body.message : body;
-  return typeof message === 'string' &&
-    /\b(?:exceeded quota|status unknown for quota): cloudterm-lab-pods(?:[",]|$)/.test(message);
+  const message =
+    typeof body === 'object' && body !== null && 'message' in body ? body.message : body;
+  return (
+    typeof message === 'string' &&
+    /\b(?:exceeded quota|status unknown for quota): cloudterm-lab-pods(?:[",]|$)/.test(message)
+  );
 }
 
 function belongsToWorkspace(pod: k8s.V1Pod, userId: string, workspaceId: string): boolean {
@@ -92,6 +96,7 @@ export async function createPod(
       return { success: true, data: { workspaceId } };
     }
     provisioningStarted = true;
+    const sandboxed = env.LAB_RUNTIME === 'gvisor';
     // create pod
     let pod: k8s.V1Pod;
     try {
@@ -110,18 +115,22 @@ export async function createPod(
               },
             },
             spec: {
+              runtimeClassName: sandboxed ? 'gvisor' : undefined,
+              automountServiceAccountToken: false,
+              enableServiceLinks: false,
               activeDeadlineSeconds: ACTIVE_DEADLINE_SECONDS,
               terminationGracePeriodSeconds: 10,
               restartPolicy: 'Never',
               containers: [
                 {
                   name: 'terminal',
-                  image: 'ubuntu:24.04',
+                  image: env.LAB_IMAGE,
+                  imagePullPolicy: 'IfNotPresent',
                   command: ['/bin/sh', '-c', 'sleep infinity'],
-                  workingDir: '/workspace',
+                  workingDir: '/home/learner',
                   readinessProbe: {
                     exec: {
-                      command: ['/bin/sh', '-c', 'test -d /workspace && test -w /workspace'],
+                      command: ['/bin/sh', '-c', 'test -d /home/learner && test -w /home/learner'],
                     },
                     periodSeconds: 1,
                     timeoutSeconds: 1,
@@ -130,17 +139,24 @@ export async function createPod(
                     requests: {
                       cpu: '100m',
                       memory: '128Mi',
+                      'ephemeral-storage': '256Mi',
                     },
                     limits: {
                       cpu: '500m',
                       memory: '512Mi',
+                      'ephemeral-storage': '1Gi',
                     },
                   },
                   securityContext: {
+                    runAsNonRoot: true,
+                    runAsUser: 10001,
+                    runAsGroup: 10001,
+                    privileged: false,
                     allowPrivilegeEscalation: false,
                     capabilities: {
                       drop: ['ALL'],
                     },
+                    seccompProfile: sandboxed ? undefined : { type: 'RuntimeDefault' },
                   },
                 },
               ],
