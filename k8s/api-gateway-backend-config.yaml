@@ -1,0 +1,11 @@
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: api-gateway-health
+  namespace: cloudterm-api-gateway
+spec:
+  timeoutSec: 600 # enough timeout for ws connection to last b/w browser and GLB
+  healthCheck:
+    type: HTTP
+    requestPath: /healthz
+    port: 3500
