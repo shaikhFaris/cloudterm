@@ -140,7 +140,7 @@ function createBrowser(url: string) {
 }
 
 describe('Socket.IO server', () => {
-  test('relays readiness and shell output, then closes both connections on exit', async () => {
+  test('relays readiness, input, TTY size and output, then closes both connections on exit', async () => {
     const output = { type: 'chars', input: '\x1b[32mready\x1b[0m\r\n$ ' };
     const managerConnected = once(manager, 'connection');
     const { io, url } = await startServer();
@@ -154,10 +154,15 @@ describe('Socket.IO server', () => {
       const [downstream] = await managerConnected;
       const receivedInputs: unknown[] = [];
       downstream.on('terminal:input', (payload: unknown) => receivedInputs.push(payload));
+      const receivedSizes: unknown[] = [];
+      downstream.on('terminal:resize', (payload: unknown) => receivedSizes.push(payload));
 
       const earlyInput = once(io.sockets.sockets.get(browser.id!)!, 'terminal:input', wait);
       browser.emit('terminal:input', { type: 'chars', input: 'before-ready' });
       await earlyInput;
+      const earlySize = once(io.sockets.sockets.get(browser.id!)!, 'terminal:resize', wait);
+      browser.emit('terminal:resize', { cols: 80, rows: 24 });
+      await earlySize;
       const receivedOutput = once(events, 'terminal:output', wait);
       const ready = once(events, 'terminal:ready', wait);
       downstream.emit('terminal:output', output);
@@ -169,6 +174,12 @@ describe('Socket.IO server', () => {
       browser.emit('terminal:input', { type: 'chars', input: 'pwd\r', workspaceId: 'another-lab' });
       expect(await receivedInput).toEqual([{ type: 'chars', input: 'pwd\r', workspaceId: labId }]);
       expect(receivedInputs).toHaveLength(1);
+
+      const receivedSize = once(downstream, 'terminal:resize', wait);
+      browser.emit('terminal:resize', { cols: 120, rows: -1 });
+      browser.emit('terminal:resize', { cols: 120, rows: 32, workspaceId: 'another-lab' });
+      expect(await receivedSize).toEqual([{ cols: 120, rows: 32, workspaceId: labId }]);
+      expect(receivedSizes).toHaveLength(1);
 
       const exited = once(events, 'terminal:exit', wait);
       const browserClosed = once(events, 'disconnect', wait);

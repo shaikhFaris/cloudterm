@@ -1,0 +1,60 @@
+FROM ubuntu:24.04 AS shell-tools
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git make gawk \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG TARGETARCH
+# Checksums from the Starship v1.27.0 release assets.
+RUN set -eu; \
+    case "$TARGETARCH" in \
+        amd64) arch=x86_64; sha=10c8eb4cb3b761d9bf59ea828444c2dab36c900b7d69a69e08814b286969df89 ;; \
+        arm64) arch=aarch64; sha=341f5cbf24699fa0b27ec88965ad25f862ea09e15d35a543fd6ffdff1d2aa00d ;; \
+        *) echo "Unsupported Starship architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/starship.tar.gz "https://github.com/starship/starship/releases/download/v1.27.0/starship-${arch}-unknown-linux-musl.tar.gz"; \
+    echo "$sha  /tmp/starship.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/starship.tar.gz -C /usr/local/bin starship
+
+# ble.sh v0.4.0-devel3, including the submodule revisions recorded by the commit.
+RUN git init /tmp/blesh \
+    && git -C /tmp/blesh remote add origin https://github.com/akinomyoga/ble.sh.git \
+    && git -C /tmp/blesh fetch --depth 1 origin 1a5c451c8baa71439a6be4ea0f92750de35a7620 \
+    && git -C /tmp/blesh checkout --detach FETCH_HEAD \
+    && git -C /tmp/blesh submodule update --init --recursive --depth 1 \
+    && make -C /tmp/blesh install PREFIX=/usr/local
+
+FROM ubuntu:24.04
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash coreutils findutils \
+    grep gawk sed tree \
+    nano vim less \
+    ca-certificates curl wget iputils-ping dnsutils \
+    procps \
+    tar zip unzip gzip \
+    git python3 man-db manpages \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=shell-tools /usr/local/bin/starship /usr/local/bin/starship
+COPY --from=shell-tools /usr/local/share/blesh/ /usr/local/share/blesh/
+
+RUN groupadd -g 10001 learner \
+    && useradd -m -u 10001 -g 10001 -s /bin/bash learner
+
+USER 10001:10001
+WORKDIR /home/learner
+
+ENV USER=learner \
+    HOME=/home/learner \
+    LANG=C.UTF-8 \
+    TERM=xterm-256color
+
+RUN mkdir -p ~/.config \
+    && starship preset tokyo-night -o ~/.config/starship.toml
+
+RUN echo 'source /usr/local/share/blesh/ble.sh --attach=none' >> ~/.bashrc \
+    && echo 'eval "$(starship init bash)"' >> ~/.bashrc \
+    && echo '[[ ${BLE_VERSION-} ]] && ble-attach' >> ~/.bashrc
+
+CMD ["sleep", "infinity"]

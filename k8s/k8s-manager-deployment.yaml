@@ -22,6 +22,10 @@ spec:
           env:
             - name: K8S_NAMESPACE
               value: cloudterm-labs
+            - name: LAB_RUNTIME
+              value: gvisor
+            - name: LAB_IMAGE
+              value: REGION-docker.pkg.dev/PROJECTID/PROJECTNAME/CONTAINERID
             - name: REDIS_PORT
               value: '6379'
             - name: DB_URL

@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn } from 'bun:test';
 import { test, type Mock } from 'bun:test';
-import { ApiException, type CoreV1Api, type V1Pod, type V1PodList } from '@kubernetes/client-node';
+import { ApiException, Exec, type CoreV1Api, type V1Pod, type V1PodList } from '@kubernetes/client-node';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { SQL } from 'drizzle-orm';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import type { Socket } from 'socket.io';
 
 process.env.DB_URL ??= 'postgresql://test:test@127.0.0.1:5432/test';
 process.env.REDIS_HOST ??= '127.0.0.1';
 process.env.SHARED_KEY ??= 'test-only-shared-key-at-least-32-bytes';
+const labImage = `example.test/cloudterm-lab@sha256:${'a'.repeat(64)}`;
+process.env.LAB_IMAGE = labImage;
+process.env.LAB_RUNTIME = 'gvisor';
 const namespace = 'test-cloudterm';
 const userId = '83bcfe2d-bcaa-41e5-8b3a-4875ee43019a';
 const workspaceId = '4d3f5c21-cfde-4e53-a7d5-bf43a513d153';
@@ -48,6 +51,7 @@ const { db } = await import('shared/db/drizzle');
 const labCountStore = await import('shared/db/lab-count');
 const lifecycle = await import('../src/k8s');
 const { createPod, cleanupWorker } = lifecycle;
+const { env } = await import('../src/env');
 const { refreshRunningLabCount } = await import('../src/lab-count-worker');
 const { processLabJob } = await import('../src/lab-processor');
 let findOwned: Mock<typeof repository.findOwnedWorkspace>;
@@ -87,10 +91,10 @@ test('closes an exec WebSocket that opens after the terminal disconnects', async
   const { registerConnectionHandlers } = await import('../src/sockets/connection-handler');
   const close = mock(() => {});
   const ws = Object.assign(new EventEmitter(), { close, readyState: 1, OPEN: 1 });
-  type ExecSocket = Awaited<ReturnType<typeof lifecycle.exec.exec>>;
+  type ExecSocket = Awaited<ReturnType<Exec['exec']>>;
   let openExec!: (value: ExecSocket) => void;
   const pendingExec = new Promise<ExecSocket>((resolve) => { openExec = resolve; });
-  const startExec = spyOn(lifecycle.exec, 'exec').mockReturnValueOnce(pendingExec);
+  const startExec = spyOn(Exec.prototype, 'exec').mockReturnValueOnce(pendingExec);
   const socket = Object.assign(new EventEmitter(), {
     id: 'test-terminal',
     connected: true,
@@ -102,13 +106,64 @@ test('closes an exec WebSocket that opens after the terminal disconnects', async
   const starting = registerConnectionHandlers(socket as unknown as Socket);
   socket.connected = false;
   socket.emit('disconnect');
-  const [, , , , stdout, , stdin] = startExec.mock.calls[0]!;
+  const [, , , command, stdout, , stdin] = startExec.mock.calls[0]!;
+  expect(command).toEqual(['/bin/bash', '-i']);
   expect(stdout?.destroyed).toBe(true);
   expect(stdin?.destroyed).toBe(true);
   openExec(ws as unknown as ExecSocket);
   await starting;
   expect(close).toHaveBeenCalledTimes(1);
   expect(ready).not.toHaveBeenCalled();
+});
+
+test('announces readiness before shell startup output and forwards TTY sizes', async () => {
+  const { registerConnectionHandlers } = await import('../src/sockets/connection-handler');
+  const ws = Object.assign(new EventEmitter(), {
+    close: mock(() => {}),
+    readyState: 1,
+    OPEN: 1,
+    send: mock((frame: Buffer) => { ws.emit('frame', frame); }),
+  });
+  const shellQuery = '\x1b[c';
+  const { handler } = lifecycle.createWorkspaceExec();
+  const handlerPrototype = Object.getPrototypeOf(handler) as typeof handler;
+  spyOn(handlerPrototype, 'connect').mockImplementation(async (_path, _text, onBinary) => {
+    onBinary?.(1, Buffer.from(shellQuery));
+    return ws as unknown as Awaited<ReturnType<Exec['exec']>>;
+  });
+  const socket = Object.assign(new EventEmitter(), {
+    id: 'resize-terminal',
+    connected: true,
+    handshake: { auth: { workspaceId } },
+  });
+  const received: string[] = [];
+  socket.on('terminal:ready', () => received.push('ready'));
+  socket.on('terminal:output', () => received.push('output'));
+  const wait = { signal: AbortSignal.timeout(2_000) };
+  const output = once(socket, 'terminal:output', wait);
+  const initialFrame = once(ws, 'frame', wait);
+
+  function expectSize(frame: Buffer, width: number, height: number) {
+    expect(frame[0]).toBe(4);
+    expect(JSON.parse(frame.subarray(1).toString())).toEqual({ width, height });
+  }
+
+  try {
+    await registerConnectionHandlers(socket as unknown as Socket);
+    expect(await output).toEqual([{ type: 'chars', input: shellQuery }]);
+    expect(received).toEqual(['ready', 'output']);
+    expectSize((await initialFrame)[0], 80, 24);
+
+    const resizedFrame = once(ws, 'frame', wait);
+    socket.emit('terminal:resize', { cols: 120, rows: 0, workspaceId });
+    socket.emit('terminal:resize', { cols: 120, rows: 30, workspaceId: secondId });
+    socket.emit('terminal:resize', { cols: 120, rows: 30, workspaceId });
+    expectSize((await resizedFrame)[0], 120, 30);
+    expect(ws.send).toHaveBeenCalledTimes(2);
+  } finally {
+    socket.connected = false;
+    socket.emit('disconnect');
+  }
 });
 
 describe('workspace provisioning', () => {
@@ -119,8 +174,51 @@ describe('workspace provisioning', () => {
     expect(events).toEqual(['create', 'read', 'running']);
     const request = createNamespacedPod.mock.calls[0]?.[0];
     expect(request?.body.metadata?.labels).toMatchObject({ workspaceId, userId });
-    expect(request?.body.spec?.containers[0]?.readinessProbe?.exec?.command).toEqual(['/bin/sh', '-c', 'test -d /workspace && test -w /workspace']);
+    expect(request?.body.spec?.containers[0]?.readinessProbe?.exec?.command).toEqual(['/bin/sh', '-c', 'test -d /home/learner && test -w /home/learner']);
     expect(deleteNamespacedPod).not.toHaveBeenCalled();
+  });
+
+  test('creates sandboxed pods with an immutable image and workspace limits', async () => {
+    expect(await createPod(userId, workspaceId, polling())).toMatchObject({ success: true });
+    const spec = createNamespacedPod.mock.calls[0]?.[0].body.spec;
+    expect(spec).toMatchObject({
+      runtimeClassName: 'gvisor',
+      automountServiceAccountToken: false,
+      enableServiceLinks: false,
+    });
+    const terminal = spec?.containers[0];
+    expect(terminal).toMatchObject({
+      image: labImage,
+      resources: { requests: { 'ephemeral-storage': '256Mi' }, limits: { 'ephemeral-storage': '1Gi' } },
+      securityContext: {
+        runAsNonRoot: true,
+        runAsUser: 10001,
+        runAsGroup: 10001,
+        privileged: false,
+        allowPrivilegeEscalation: false,
+        capabilities: { drop: ['ALL'] },
+      },
+    });
+    expect(terminal?.securityContext?.seccompProfile).toBeUndefined();
+  });
+
+  test('uses the local image and RuntimeDefault seccomp for kind', async () => {
+    const originalRuntime = env.LAB_RUNTIME;
+    const originalImage = env.LAB_IMAGE;
+    try {
+      env.LAB_RUNTIME = 'kind';
+      env.LAB_IMAGE = 'cloudterm-lab:dev';
+      expect(await createPod(userId, workspaceId, polling())).toMatchObject({ success: true });
+      const spec = createNamespacedPod.mock.calls[0]?.[0].body.spec;
+      expect(spec?.runtimeClassName).toBeUndefined();
+      expect(spec?.containers[0]).toMatchObject({
+        image: 'cloudterm-lab:dev',
+        securityContext: { seccompProfile: { type: 'RuntimeDefault' } },
+      });
+    } finally {
+      env.LAB_RUNTIME = originalRuntime;
+      env.LAB_IMAGE = originalImage;
+    }
   });
 
   test('Running phase without Ready=True does not update the database', async () => {
