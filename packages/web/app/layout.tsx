@@ -29,7 +29,7 @@ export const metadata: Metadata = {
   metadataBase: process.env.APP_URL ? new URL(process.env.APP_URL) : undefined,
   title: { default: siteTitle, template: '%s | CloudTerm' },
   description,
-  icons: { icon: { url: '/cloudterm.svg', type: 'image/svg+xml' } },
+  icons: { icon: { url: '/cloudterm.png', type: 'image/png' } },
   openGraph: {
     type: 'website',
     siteName: 'CloudTerm',
