@@ -34,7 +34,7 @@ export function AppSidebar({
               className="data-[slot=sidebar-menu-button]:p-1.5!"
               render={<Link href={dashboardRoutes.home.href} aria-current={pathname === dashboardRoutes.home.href ? 'page' : undefined} />}
             >
-              <Image src="/cloudterm.svg" alt="" width={24} height={24} unoptimized />
+              <Image src="/cloudterm.png" alt="" width={24} height={24} unoptimized />
               <span className="text-base font-semibold">CloudTerm</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
