@@ -7,7 +7,7 @@ import { hasRecentRenewal } from '@/lib/server/auth-redirects';
 import { connection } from 'next/server';
 
 export const metadata: Metadata = {
-  title: `${dashboardRoutes.home.title} | CloudTerm`,
+  title: dashboardRoutes.home.title,
 };
 
 type Props = { searchParams: Promise<{ authRenewed?: string | string[] }> };

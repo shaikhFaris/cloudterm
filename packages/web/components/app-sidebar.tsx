@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { dashboardRoutes } from '@/lib/dashboard-routes';
@@ -17,7 +18,6 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from '@/components/ui/sidebar';
-import { GalleryVerticalEndIcon } from 'lucide-react';
 
 export function AppSidebar({
   user,
@@ -34,9 +34,7 @@ export function AppSidebar({
               className="data-[slot=sidebar-menu-button]:p-1.5!"
               render={<Link href={dashboardRoutes.home.href} aria-current={pathname === dashboardRoutes.home.href ? 'page' : undefined} />}
             >
-              <div className="bg-primary text-primary-foreground size-6 flex items-center justify-center rounded-md">
-                <GalleryVerticalEndIcon className="size-4" aria-hidden="true" />
-              </div>
+              <Image src="/cloudterm.svg" alt="" width={24} height={24} unoptimized />
               <span className="text-base font-semibold">CloudTerm</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
